@@ -36,6 +36,34 @@ def test_local_context_uses_builtin_defaults(tmp_path):
     assert context.remote_state_dir == "~/.devc-remote"
 
 
+def test_ensure_user_defaults_true_and_can_be_disabled(tmp_path):
+    write_settings(
+        tmp_path,
+        {
+            "version": 1,
+            "ensureUser": False,
+            "contexts": [{"context": "a"}, {"context": "b", "ensureUser": True}],
+        },
+    )
+    settings = loader.load_settings(tmp_path)
+    assert loader.resolve_context(settings, "a").ensure_user is False
+    assert loader.resolve_context(settings, "b").ensure_user is True
+
+
+def test_project_ensure_user_is_parsed(tmp_path):
+    write_settings(
+        tmp_path,
+        {
+            "version": 1,
+            "projects": {"p": {"path": "~/p", "ensureUser": False}},
+            "contexts": [{"context": "a"}],
+        },
+    )
+    context = loader.resolve_context(loader.load_settings(tmp_path), "a")
+    assert context.ensure_user is True
+    assert context.projects["p"].ensure_user is False
+
+
 def test_context_overrides_top_level(tmp_path):
     write_settings(tmp_path, base_settings())
     context = loader.resolve_context(loader.load_settings(tmp_path), "remote1")

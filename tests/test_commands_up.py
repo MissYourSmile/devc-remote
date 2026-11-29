@@ -6,6 +6,10 @@ from pathlib import Path
 from click.testing import CliRunner
 
 from devc_remote.cli import cli
+from devc_remote.config import defaults
+from devc_remote.runtime.runner import Result
+
+from conftest import base_settings, write_settings
 
 
 def invoke(runner: CliRunner, config_dir: Path, fake_runner, monkeypatch, args, env=None):
@@ -52,6 +56,9 @@ def test_up_dry_run_json(config_dir, fake_target, fake_runner, monkeypatch):
     config = payload["config"]
     assert config["runArgs"] == ["-p", "127.0.0.1:22100:2222"]
     assert "ghcr.io/devcontainers/features/sshd:1" in config["features"]
+    assert (
+        config["features"][defaults.COMMON_UTILS_FEATURE_ID]["username"] == "vscode"
+    )
     assert any(
         "target=/etc/devc-remote" in mount for mount in config["mounts"]
     )
@@ -171,6 +178,56 @@ def test_up_reuses_running_container(
     assert not any("devcontainer up" in cmd for cmd in fake_runner.remote_commands)
 
 
+def test_up_reuse_uses_devcontainer_remote_user_when_label_is_auto(
+    tmp_path, fake_target, fake_runner, monkeypatch, ssh_isolation
+):
+    config_dir = tmp_path / "config"
+    write_settings(
+        config_dir, base_settings(context_overrides={"containerUser": "auto"})
+    )
+    path = seed_devcontainer(fake_target)
+    fake_target.files[path] = (
+        '{\n  "name": "myproj",\n'
+        '  "build": { "dockerfile": "Dockerfile", "context": ".." },\n'
+        '  "remoteUser": "test"\n}\n'
+    ).encode()
+    dry = invoke(
+        CliRunner(),
+        config_dir,
+        fake_runner,
+        monkeypatch,
+        ["up", "myproj", "--context", "remote1", "--dry-run", "--json"],
+    )
+    assert dry.exit_code == 0, dry.output
+    payload = json.loads(dry.stdout)
+    assert payload["config"]["remoteUser"] == "test"
+    assert "devc-remote.container-user=test" in " ".join(payload["remote_argv"])
+
+    fake_target.add_container(
+        cid="reuseauto123",
+        project="myproj",
+        workspace="/home/alice/code/myproj",
+        config_hash=payload["config_hash"],
+        ssh_port=22107,
+        container_user="auto",
+    )
+    fake_runner.calls.clear()
+
+    result = invoke(
+        CliRunner(),
+        config_dir,
+        fake_runner,
+        monkeypatch,
+        ["up", "myproj", "--context", "remote1", "--json"],
+    )
+    assert result.exit_code == 0, result.output
+    out = json.loads(result.stdout)
+    assert out["action"] == "reuse"
+    assert out["ssh_user"] == "test"
+    text = (ssh_isolation / "devc-remote" / "config").read_text("utf-8")
+    assert "User test" in text
+
+
 def test_up_rebuilds_when_hash_changes(
     config_dir, fake_target, fake_runner, monkeypatch, ssh_isolation
 ):
@@ -285,6 +342,60 @@ def test_up_failure_keeps_generated_config(
     assert result.exit_code == 6
     assert any("tmp/alice" in path for path in fake_target.files)
     assert "generated config kept" in result.stderr
+
+
+def test_up_missing_remote_user_is_config_error_and_cleans_partial(
+    tmp_path, fake_target, fake_runner, monkeypatch, ssh_isolation
+):
+    config_dir = tmp_path / "config"
+    write_settings(
+        config_dir,
+        base_settings(context_overrides={"containerUser": "test"}),
+    )
+    fake_target.files["/home/alice/code/myproj/.devcontainer/devcontainer.json"] = (
+        b'{"image": "ubuntu:24.04", "remoteUser": "test"}\n'
+    )
+    fake_target.up_fail_times = 5
+    fake_target.up_failure = Result(
+        returncode=1,
+        stderr=(
+            b"Error response from daemon: unable to find user test: "
+            b"no matching entries in passwd file"
+        ),
+    )
+    fake_target.up_failure_container = {
+        "id": "partial123456",
+        "name": "partial",
+        "image": "img",
+        "state": "running",
+        "status": "Up",
+        "ports": "",
+        "labels": {
+            "devc-remote.owner": "alice",
+            "devc-remote.context": "remote1",
+            "devc-remote.project": "myproj",
+            "devc-remote.config-hash": "x",
+        },
+        "ssh_port": 22600,
+        "container_user": "test",
+        "created": "now",
+    }
+
+    result = invoke(
+        CliRunner(),
+        config_dir,
+        fake_runner,
+        monkeypatch,
+        ["up", "myproj", "--context", "remote1", "--json"],
+    )
+    assert result.exit_code == 2
+    payload = json.loads(result.stdout)
+    assert payload["error"]["code"] == "REMOTE_USER_NOT_FOUND"
+    assert "useradd" in payload["error"]["message"]
+    assert "common-utils" in payload["error"]["message"]
+    assert fake_target.containers == []
+    assert "docker rm -f partial123456" in " ".join(fake_runner.remote_commands)
+    assert "removed partially created container" in result.stderr
 
 
 def test_up_warns_on_container_user_mismatch(

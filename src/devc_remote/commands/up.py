@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 import click
 
-from ..config import merge
+from ..config import defaults, merge
 from ..config.models import Runtime
-from ..errors import RemoteCommandError
+from ..errors import ConfigError, RemoteCommandError
 from ..output import render_kv
 from ..runtime import devcontainer as dc
 from ..runtime import docker as docker_mod
@@ -97,7 +98,7 @@ def command(
     )
     state = state_paths(context, remote, owner)
     generated = state.generated_config(context.name, resolved_project.name, digest)
-    container_user = _effective_container_user(context, resolved_project)
+    container_user = _effective_container_user(context, resolved_project, intent)
 
     rows = docker_mod.list_containers(
         remote,
@@ -247,7 +248,27 @@ def command(
             no_cache=no_cache,
             allow_retry=not plan.fixed,
         )
-    except RemoteCommandError:
+    except RemoteCommandError as exc:
+        if action in {"create", "rebuild"}:
+            _cleanup_failed_container(app, remote, context, resolved_project, owner)
+        missing = _missing_remote_user(exc, container_user)
+        if missing is not None:
+            target = (
+                f"remoteUser {missing!r}"
+                if missing != "the configured remoteUser"
+                else "the configured remoteUser"
+            )
+            raise ConfigError(
+                f"{target} does not exist in the container image (no passwd entry). "
+                "devc-remote normally injects "
+                f"{defaults.COMMON_UTILS_FEATURE_ID} to create it; check that "
+                "'ensureUser' is not disabled and that the project does not pin "
+                "its own common-utils feature with a different 'username'. "
+                "Alternatively create the user in the project's Dockerfile "
+                "(for example: RUN useradd -m -s /bin/bash test).",
+                code="REMOTE_USER_NOT_FOUND",
+                context=context.name,
+            ) from exc
         app.reporter.info(
             f"generated config kept for troubleshooting: {generated}"
         )
@@ -374,11 +395,22 @@ def _emit_success(
         reporter.info(f"generated config kept at {generated}")
 
 
-def _effective_container_user(context, project) -> str:
+def _effective_container_user(context, project, intent: dict | None = None) -> str:
+    """User devc-remote should use for SSH and the container-user label.
+
+    Explicit ``containerUser`` (context, then project) wins; otherwise a
+    ``remoteUser`` coming from the project's devcontainer.json is the effective
+    SSH user. ``auto`` means the image/CLI decides (the container then runs as
+    the image's default user, so ``docker exec id -un`` is accurate).
+    """
     if context.container_user and context.container_user != "auto":
         return context.container_user
     if project.container_user:
         return project.container_user
+    if intent:
+        remote_user = intent.get("remoteUser")
+        if remote_user:
+            return str(remote_user)
     return "auto"
 
 
@@ -587,6 +619,62 @@ def _warn_user_mismatch(app: AppContext, configured: str, actual: str | None) ->
             f"configured containerUser {configured!r} differs from the actual "
             f"remoteUser {actual!r}"
         )
+
+
+_USER_NOT_FOUND_PATTERNS = (
+    re.compile(r"unable to find user ([^:\s]+)", re.IGNORECASE),
+    re.compile(r"user ([^:\s]+) does not exist", re.IGNORECASE),
+)
+
+
+def _missing_remote_user(
+    error: RemoteCommandError, configured: str
+) -> str | None:
+    text = "\n".join(part for part in (error.stderr, error.stdout) if part)
+    lowered = text.lower()
+    if (
+        "no matching entries in passwd file" not in lowered
+        and "unable to find user" not in lowered
+    ):
+        return None
+    for pattern in _USER_NOT_FOUND_PATTERNS:
+        match = pattern.search(text)
+        if match:
+            return match.group(1)
+    if configured and configured != "auto":
+        return configured
+    return "the configured remoteUser"
+
+
+def _cleanup_failed_container(
+    app: AppContext,
+    remote,
+    context,
+    project,
+    owner: str,
+) -> None:
+    """Remove a half-created container so the next `up` cannot reuse it."""
+    try:
+        rows = docker_mod.list_containers(
+            remote,
+            owner,
+            context_name=context.name,
+            project=project.name,
+            all=True,
+        )
+    except Exception as exc:  # best effort
+        app.warn(f"could not check for partially created containers: {exc}")
+        return
+    for row in rows:
+        try:
+            docker_mod.remove_container(remote, row.id)
+            app.warn(
+                f"removed partially created container {row.id[:12]} after failed up"
+            )
+        except Exception as exc:  # best effort
+            app.warn(
+                f"failed to remove partially created container {row.id[:12]}: {exc}"
+            )
 
 
 def _infer_container_workspace(devcontainer_cfg, workspace: str, path_module) -> str:

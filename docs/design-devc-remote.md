@@ -96,8 +96,7 @@ flowchart LR
 - 能免交互登录每个 context 的 `ssh.host`：
   ```bash
   ssh -o BatchMode=yes <host> true
-  ```
-  包括 `{"context": "local"}` 这种情况：默认 `mode: "ssh"`，它使用 `ssh.host=localhost`，因此**本机也需要 sshd 和 key 登录**。若不想启用本机 sshd，请设置 `"mode": "local"` 使用本地直连模式（§21）。
+  ``` 包括 `{"context": "local"}` 这种情况：默认 `mode: "ssh"`，它使用 `ssh.host=localhost`，因此**本机也需要 sshd 和 key 登录**。若不想启用本机 sshd，请设置 `"mode": "local"` 使用本地直连模式（§21）。
 - 本地 Agent 里有可用公钥（`ssh-add -L`）。
 
 ### 3.2 SSH 目标
@@ -431,6 +430,7 @@ BUILTIN_DEFAULTS = {
 | `ssh` | object | 全局 SSH/端口默认值 |
 | `docker` | object | 全局 Docker 接入默认值 |
 | `containerUser` | string | 默认容器内用户名，`"auto"` 表示交给 CLI |
+| `ensureUser` | bool | 是否自动注入 common-utils 创建 `remoteUser`；默认 `true` |
 | `remoteStateDir` | string | 保存 `authorized_keys`；临时生成配置放 `tmp/`，默认 `~/.devc-remote` |
 | `features` | object | 全局追加 features |
 | `runArgs` | array | 全局追加 docker run 参数 |
@@ -453,6 +453,7 @@ BUILTIN_DEFAULTS = {
 | `workspaceRoot` | string | 代码根目录，默认 `~/code` |
 | `owner` | string | 用户隔离标识；默认 SSH 目标上的 `$USER` |
 | `containerUser` | string | 容器内用户名；`"auto"` 表示交给 CLI |
+| `ensureUser` | bool | 是否自动创建 `remoteUser`；默认继承顶层，project 级优先 |
 | `portRange` | `[int, int]` | 覆盖 `ssh.portRange` |
 | `projects` | object | 项目名 → 路径或项目配置 |
 | `image` | string | 项目没有 devcontainer.json 时的默认镜像 |
@@ -693,6 +694,7 @@ def resolve_project(ctx: Context, name: str | None, path: str | None) -> Project
 | `postStartCommand` | 基线步骤在前，项目步骤在后；最终生成**单个 shell 字符串**（devcontainer 的数组语义是 argv，不是多条命令） |
 | `containerEnv` / `remoteEnv` | context 优先于项目；同名覆盖 |
 | `remoteUser` | context 的 `containerUser` 明确指定时优先；否则用项目的；否则 `auto` |
+| 用户创建 | `remoteUser` 是具体普通用户名时注入 `common-utils`（`username=<remoteUser>`）；项目已声明则不覆盖；`ensureUser: false` 关闭 |
 | `image` / `build` | 项目配置优先；项目没有时用 context 的 `image` |
 | `workspaceFolder` / `workspaceMount` | 项目配置优先 |
 | `dockerComposeFile` | 首版**拒绝**，返回配置错误 |
@@ -799,7 +801,23 @@ devc-remote.ssh-port=<port>
 - `context.containerUser` / 项目级 `containerUser`：
   - 具体值 → 注入生成配置的 `remoteUser`；
   - `"auto"` → 不写 `remoteUser`，由镜像/CLI 决定。
-- `up` 前以配置的 `containerUser` 写入 `devc-remote.container-user` label（`auto` 时写 `auto`）。
+- **用户无需预先存在于镜像**。当 effective `remoteUser` 是具体用户名（不是 `root` / `auto`，
+  且是普通用户名）时，`build_intent()` 自动注入
+  `ghcr.io/devcontainers/features/common-utils:2`：
+  `{username: <remoteUser>, installZsh: false, installOhMyZsh: false,
+  configureZshAsDefaultShell: false, upgradePackages: false, sudoers: false,
+  installSsl: false}`。该 feature 在镜像构建阶段创建用户（含 home 目录）；
+  用户已存在时是幂等的。sshd feature 的 `installsAfter` 保证 common-utils 先执行。
+- 项目 devcontainer.json 若已声明 `common-utils`，以项目配置为准，devc-remote 不再注入。
+- 注入发生在 `build_intent()`（hash 之前），因此属于 intent 并参与 config hash；
+  `up` 和 `build` 都会生效。
+- `ensureUser`（顶层 / context / project，默认 `true`，project 优先）可关闭注入。
+  关闭后用户必须已存在于镜像；不存在时 `up` 退出码 `2`（`REMOTE_USER_NOT_FOUND`），
+  并清理半创建容器。
+- `up` 前写入 `devc-remote.container-user` label：effective remoteUser（context / project
+  `containerUser`，否则项目 devcontainer 的 `remoteUser`），都没有时写 `auto`。
+  这样 `ls` / `status` / `up` 复用路径无需用 `docker exec id -un` 猜测用户（容器默认
+  以镜像用户运行，猜出来的是 root 而不是 remoteUser）。
 - `up` 后以 CLI 输出的 `remoteUser` 为准，写入 SSH 配置的 `User` 与 `status` 展示。
 - 如果配置值与实际值不一致，给出 warning。
 - `auto` 模式下无法在 `up` 前知道用户名，因此 `devc-remote.container-user` 只写 `auto`；`status` 可通过 `docker exec <cid> id -un` 解析。若依赖 label 做展示或隔离，建议配置具体用户名。

@@ -18,6 +18,7 @@ import copy
 import hashlib
 import json
 import posixpath
+import re
 import shlex
 from typing import Any, Iterable
 
@@ -26,6 +27,27 @@ from . import defaults
 from .models import Context, Project, Runtime
 
 _CONTROL = {"context", "config", "inherit"}
+
+#: Conservative user names ``common-utils`` can safely create with ``useradd``.
+_USER_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9._-]*$")
+
+
+def ensure_user_enabled(context: Context, project: Project) -> bool:
+    """Project-level ``ensureUser`` overrides the context/top-level value."""
+    if project.ensure_user is not None:
+        return project.ensure_user
+    return context.ensure_user
+
+
+def needs_user_creation(remote_user: str) -> bool:
+    """Whether ``common-utils`` must be injected to create ``remote_user``.
+
+    ``root`` always exists, ``auto`` is not a user name, and numeric UIDs or
+    names containing placeholders are left to the image.
+    """
+    return remote_user not in {"root", "auto"} and bool(
+        _USER_NAME_RE.match(remote_user)
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -135,6 +157,25 @@ def build_intent(
         intent["remoteUser"] = remote_user
     else:
         intent.pop("remoteUser", None)
+
+    # Ensure the effective user exists in the image. The official common-utils
+    # feature creates the user (with a home directory) when it is missing and is
+    # idempotent for existing users. An explicitly configured common-utils wins.
+    # Injection happens before hashing so the hash reflects the decision.
+    if (
+        remote_user
+        and ensure_user_enabled(context, project)
+        and needs_user_creation(remote_user)
+    ):
+        current_features = intent.get("features")
+        if not isinstance(current_features, dict):
+            current_features = {}
+        if defaults.COMMON_UTILS_FEATURE_ID not in current_features:
+            current_features[defaults.COMMON_UTILS_FEATURE_ID] = {
+                **defaults.ENSURE_USER_FEATURE_OPTIONS,
+                "username": remote_user,
+            }
+            intent["features"] = current_features
 
     # image / build: project config wins, then context/project fallback image.
     has_build = bool(intent.get("build")) or bool(intent.get("dockerFile"))

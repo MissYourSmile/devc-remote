@@ -59,6 +59,7 @@ class Project:
     path: str
     config: str | None = None
     container_user: str | None = None
+    ensure_user: bool | None = None
     image: str | None = None
     baseline: BaselineConfig = field(default_factory=BaselineConfig)
 
@@ -78,6 +79,7 @@ class Context:
     projects: dict[str, Project]
     baseline: BaselineConfig
     mode: str = "ssh"
+    ensure_user: bool = True
 
 
 @dataclass(frozen=True)

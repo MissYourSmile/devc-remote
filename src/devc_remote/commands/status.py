@@ -6,7 +6,7 @@ from typing import Any
 
 import click
 
-from ..errors import NotFoundError
+from ..errors import ConfigError, NotFoundError, RemoteCommandError
 from ..output import render_kv
 from ..runtime import docker as docker_mod
 from ..runtime import identity
@@ -15,6 +15,7 @@ from .common import (
     apply_local_options,
     common_options,
     complete_projects,
+    discover_project_config,
     make_remote,
     resolve_project,
     select_context,
@@ -84,6 +85,8 @@ def command(
         ssh_port = docker_mod.container_port(remote, row.id, context.ssh.container_port)
     ssh_user = row.container_user
     if not ssh_user or ssh_user == "auto":
+        ssh_user = _project_remote_user(remote, row, resolved_project)
+    if not ssh_user or ssh_user == "auto":
         exec_result = remote.run(["docker", "exec", row.id, "id", "-un"], timeout=30)
         if exec_result.ok and exec_result.text().strip():
             ssh_user = exec_result.text().strip()
@@ -149,3 +152,25 @@ def command(
     if log_lines is not None:
         reporter.out("")
         reporter.out(payload["logs"].rstrip("\n"))
+
+
+def _project_remote_user(remote, row, project) -> str | None:
+    """Best-effort ``remoteUser`` for containers labeled ``auto``.
+
+    ``docker exec id -un`` reports the container's run user (usually root), not
+    the devcontainer ``remoteUser``, so prefer the project configuration.
+    """
+    workspace = row.workspace or project.path
+    if not workspace:
+        return None
+    if workspace.startswith("~"):
+        workspace = remote.expand_path(workspace)
+    try:
+        _, config = discover_project_config(remote, workspace, project.config)
+    except (ConfigError, RemoteCommandError):
+        return None
+    if isinstance(config, dict):
+        value = config.get("remoteUser")
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return None

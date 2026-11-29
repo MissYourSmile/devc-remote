@@ -374,6 +374,12 @@ class Runtime:
 - `remoteUser`：
   - `context.container_user` 是具体值 → 写入；
   - `auto` → 不写。
+- 保证用户存在：effective `remoteUser` 是具体普通用户名（非 `root` / `auto`）时，
+  `build_intent()` 注入 `ghcr.io/devcontainers/features/common-utils:2`
+  （`username=<remoteUser>`，关闭 zsh / 升级 / sudoers / ssl），
+  在构建阶段创建用户；项目已声明 common-utils 时不覆盖。
+  `ensureUser: false`（顶层 / context / project，project 优先）可关闭。
+  注入属于 intent，参与 config hash。
 - `image`：
   - 项目有 `image`/`build` → 保留；
   - 否则用 context/project `image`；
@@ -384,6 +390,8 @@ class Runtime:
 - `dockerComposeFile` 存在 → `ConfigError`（消息说明首版不支持）。
 - `runArgs` 含 `--network=host` 或 `networkMode=host` → `ConfigError`。
 - `containerPort != 2222` 且使用内置 sshd → `ConfigError`。
+- `remoteUser` / `containerUser` 不存在且 `ensureUser: false`（或 common-utils 被禁用）
+  → 运行期 `ConfigError(REMOTE_USER_NOT_FOUND)`，并清理半创建容器。
 
 ### 6.4 hash
 

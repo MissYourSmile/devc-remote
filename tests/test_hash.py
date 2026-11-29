@@ -52,6 +52,34 @@ def test_context_and_project_affect_hash():
     assert base != merge.config_hash(intent, context, make_project(name="other"))
 
 
+def test_remote_user_changes_hash():
+    project = make_project()
+    devcontainer = {"image": "ubuntu"}
+    alice = make_context(container_user="alice")
+    bob = make_context(container_user="bob")
+    h1 = merge.config_hash(
+        merge.build_intent(alice, project, devcontainer), alice, project
+    )
+    h2 = merge.config_hash(
+        merge.build_intent(bob, project, devcontainer), bob, project
+    )
+    assert h1 != h2
+
+
+def test_ensure_user_toggle_changes_hash():
+    project = make_project()
+    devcontainer = {"image": "ubuntu"}
+    enabled = make_context(container_user="test", ensure_user=True)
+    disabled = make_context(container_user="test", ensure_user=False)
+    h1 = merge.config_hash(
+        merge.build_intent(enabled, project, devcontainer), enabled, project
+    )
+    h2 = merge.config_hash(
+        merge.build_intent(disabled, project, devcontainer), disabled, project
+    )
+    assert h1 != h2
+
+
 def test_strip_dynamic_port_forms():
     stripped = merge.strip_dynamic_port(
         {

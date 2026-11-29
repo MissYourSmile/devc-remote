@@ -160,6 +160,62 @@ def test_remote_user_priority():
     )
 
 
+def test_concrete_remote_user_injects_common_utils():
+    context = make_context(container_user="test")
+    intent = merge.build_intent(context, make_project(), {"image": "ubuntu:24.04"})
+    assert intent["remoteUser"] == "test"
+    assert intent["features"][defaults.COMMON_UTILS_FEATURE_ID] == {
+        **defaults.ENSURE_USER_FEATURE_OPTIONS,
+        "username": "test",
+    }
+
+
+def test_devcontainer_remote_user_injects_common_utils():
+    context = make_context(container_user="auto")
+    intent = merge.build_intent(
+        context, make_project(), {"image": "ubuntu:24.04", "remoteUser": "dev"}
+    )
+    assert intent["features"][defaults.COMMON_UTILS_FEATURE_ID]["username"] == "dev"
+
+
+def test_auto_remote_user_does_not_inject_common_utils():
+    context = make_context(container_user="auto")
+    intent = merge.build_intent(context, make_project(), {"image": "ubuntu"})
+    assert "remoteUser" not in intent
+    assert defaults.COMMON_UTILS_FEATURE_ID not in (intent.get("features") or {})
+
+
+@pytest.mark.parametrize("remote_user", ["root", "1000", "$USER"])
+def test_non_creatable_remote_users_do_not_inject_common_utils(remote_user):
+    context = make_context(container_user=remote_user)
+    intent = merge.build_intent(context, make_project(), {"image": "ubuntu"})
+    assert intent["remoteUser"] == remote_user
+    assert defaults.COMMON_UTILS_FEATURE_ID not in (intent.get("features") or {})
+
+
+def test_context_ensure_user_false_disables_injection():
+    context = make_context(container_user="test", ensure_user=False)
+    intent = merge.build_intent(context, make_project(), {"image": "ubuntu"})
+    assert defaults.COMMON_UTILS_FEATURE_ID not in (intent.get("features") or {})
+
+
+def test_project_ensure_user_false_overrides_context():
+    context = make_context(container_user="test", ensure_user=True)
+    project = make_project(ensure_user=False)
+    intent = merge.build_intent(context, project, {"image": "ubuntu"})
+    assert defaults.COMMON_UTILS_FEATURE_ID not in (intent.get("features") or {})
+
+
+def test_explicit_common_utils_feature_is_not_overridden():
+    context = make_context(container_user="test")
+    devcontainer = {
+        "image": "ubuntu",
+        "features": {defaults.COMMON_UTILS_FEATURE_ID: {"username": "other"}},
+    }
+    intent = merge.build_intent(context, make_project(), devcontainer)
+    assert intent["features"][defaults.COMMON_UTILS_FEATURE_ID] == {"username": "other"}
+
+
 def test_env_context_overrides_project():
     context = make_context(
         baseline=baseline(container_env={"RUST_LOG": "debug"}, remote_env={"A": "1"})

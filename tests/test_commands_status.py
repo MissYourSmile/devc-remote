@@ -36,6 +36,29 @@ def test_status_project_json(config_dir, fake_target, fake_runner, monkeypatch):
     assert payload["labels"]["devc-remote.owner"] == "alice"
 
 
+def test_status_uses_project_remote_user_when_label_is_auto(
+    config_dir, fake_target, fake_runner, monkeypatch
+):
+    fake_target.files[
+        "/home/alice/code/myproj/.devcontainer/devcontainer.json"
+    ] = b'{"image": "ubuntu:24.04", "remoteUser": "test"}\n'
+    fake_target.add_container(
+        cid="abcdef123456",
+        project="myproj",
+        ssh_port=22100,
+        container_user="auto",
+    )
+    result = invoke(
+        config_dir,
+        fake_runner,
+        monkeypatch,
+        ["status", "myproj", "--context", "remote1", "--json"],
+    )
+    assert result.exit_code == 0, result.stderr
+    payload = json.loads(result.stdout)
+    assert payload["ssh_user"] == "test"
+
+
 def test_status_logs(config_dir, fake_target, fake_runner, monkeypatch):
     fake_target.add_container(cid="abcdef123456", project="myproj")
     result = invoke(

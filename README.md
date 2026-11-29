@@ -117,6 +117,46 @@ cp examples/contexts/remote2.json ~/.config/devc-remote/contexts/
 - 远程 context 必须使用 `mode: "ssh"`。
 - 不会根据 context 名字自动切换模式，避免静默改变已有配置。
 
+### 容器用户（containerUser / remoteUser）
+
+`containerUser`（或项目 `devcontainer.json` 的 `remoteUser`）可以是镜像里原本不存在的用户。devc-remote 会在生成配置时自动注入官方 `ghcr.io/devcontainers/features/common-utils:2` feature，在构建镜像阶段创建该用户（含 home 目录）；如果用户已存在，则只做幂等配置。
+
+- 仅当 effective remoteUser 是具体用户名、且不是 `root` / `auto` 时注入。
+- 注入选项只负责创建用户：`installZsh: false`、`installOhMyZsh: false`、`upgradePackages: false`、`sudoers: false`、`installSsl: false`，不会静默授予 sudo。
+- 如果项目 devcontainer.json 自己声明了 `common-utils` feature，devc-remote 不会覆盖你的选项。
+- 注入发生在 `up` 和 `build` 共用的 intent 阶段，因此会参与 config hash：修改 remoteUser 会自动触发重建。
+
+如果要完全关闭自动创建（例如镜像使用 common-utils 不支持的发行版，或用户由其它方式创建），把 `ensureUser` 设为 `false`（顶层、context、project 均可，project 优先）：
+
+```json
+{
+  "contexts": [
+    {
+      "context": "local",
+      "containerUser": "test",
+      "ensureUser": false
+    }
+  ]
+}
+```
+
+关闭后该用户必须已存在于镜像中；否则 `up` 会以退出码 `2`（`REMOTE_USER_NOT_FOUND`）失败，并清理半创建的容器。
+
+也可以继续在项目 Dockerfile 里显式创建用户（此时 common-utils 的创建步骤会直接跳过）：
+
+```dockerfile
+FROM mcr.microsoft.com/devcontainers/base:ubuntu
+RUN useradd -m -s /bin/bash test
+```
+
+```json
+{
+  "name": "myproj",
+  "build": { "dockerfile": "Dockerfile", "context": ".." },
+  "remoteUser": "test"
+}
+```
+
 ## 命令
 
 ```bash
@@ -248,6 +288,7 @@ Docker label 是唯一事实来源。目标机上只保留：
 - 不支持 `networkMode: host` / `runArgs --network=host`（与 SSH 端口发布冲突）。
 - 内置官方 sshd feature 固定监听 `2222`，`ssh.containerPort` 必须是 `2222`。
 - `up` 复用运行中的容器时不会重新上传 `authorized_keys`；更新公钥后请 `--rebuild`。
+- `containerUser` / `remoteUser` 默认由注入的 `common-utils` feature 自动创建（`ensureUser: false` 可关闭）；关闭后用户必须已存在，否则 `up` 以 `REMOTE_USER_NOT_FOUND`（退出码 2）报错。
 - `mode: "local"` 主要面向 macOS/Linux 本机 Docker；Windows 本地路径只做了基本处理，未做真实集成验证。
 - `build` 只构建镜像，不创建容器；构建产物不会自动被 `up` 使用，
   需要把项目 `image` 指向 `--image-name` 的 tag。

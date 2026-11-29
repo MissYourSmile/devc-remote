@@ -7,12 +7,12 @@ action               create
 docker               rootless (context:rootless)
 devcontainer         /home/alice/.devcontainers/bin/devcontainer (0.60.0)
 devcontainer-config  /home/alice/code/myproj/.devcontainer/devcontainer.json
-config-hash          319bb39321d3
+config-hash          115047031b97
 ssh-port             22100
-generated-config     /home/alice/.devc-remote/tmp/alice/remote1-myproj-319bb39321d3.json
+generated-config     /home/alice/.devc-remote/tmp/alice/remote1-myproj-115047031b97.json
 
 command:
-ssh -o BatchMode=yes -o ConnectTimeout=10 -l alice -- dev-01 'env DOCKER_CONTEXT=rootless /home/alice/.devcontainers/bin/devcontainer up --workspace-folder /home/alice/code/myproj --override-config /home/alice/.devc-remote/tmp/alice/remote1-myproj-319bb39321d3.json --id-label devc-remote.version=1 --id-label devc-remote.owner=alice --id-label devc-remote.context=remote1 --id-label devc-remote.project=myproj --id-label devc-remote.workspace=/home/alice/code/myproj --id-label devc-remote.container-user=vscode --id-label devc-remote.config-hash=319bb39321d3 --id-label devc-remote.ssh-port=22100'
+ssh -o BatchMode=yes -o ConnectTimeout=10 -l alice -- dev-01 'env DOCKER_CONTEXT=rootless /home/alice/.devcontainers/bin/devcontainer up --workspace-folder /home/alice/code/myproj --override-config /home/alice/.devc-remote/tmp/alice/remote1-myproj-115047031b97.json --id-label devc-remote.version=1 --id-label devc-remote.owner=alice --id-label devc-remote.context=remote1 --id-label devc-remote.project=myproj --id-label devc-remote.workspace=/home/alice/code/myproj --id-label devc-remote.container-user=vscode --id-label devc-remote.config-hash=115047031b97 --id-label devc-remote.ssh-port=22100'
 
 config:
 {
@@ -21,6 +21,15 @@ config:
     "dockerfile": "Dockerfile"
   },
   "features": {
+    "ghcr.io/devcontainers/features/common-utils:2": {
+      "configureZshAsDefaultShell": false,
+      "installOhMyZsh": false,
+      "installSsl": false,
+      "installZsh": false,
+      "sudoers": false,
+      "upgradePackages": false,
+      "username": "vscode"
+    },
     "ghcr.io/devcontainers/features/sshd:1": {
       "gatewayPorts": "no"
     }

@@ -244,6 +244,9 @@ def _build_context(name: str, inherit: bool, merged: dict, *, warn: Warn) -> Con
     container_user = _as_str(
         merged.get("containerUser", defaults.DEFAULT_CONTAINER_USER), "containerUser"
     )
+    ensure_user = _as_bool(
+        merged.get("ensureUser", defaults.DEFAULT_ENSURE_USER), "ensureUser"
+    )
 
     port_range = _parse_port_range_override(merged, ssh, name=name)
 
@@ -280,6 +283,7 @@ def _build_context(name: str, inherit: bool, merged: dict, *, warn: Warn) -> Con
         projects=projects,
         baseline=baseline,
         mode=mode,
+        ensure_user=ensure_user,
     )
 
 
@@ -387,6 +391,9 @@ def _parse_project(name: str, value: Any, workspace_root: str, *, warn: Warn) ->
     container_user = value.get("containerUser")
     if container_user is not None and not isinstance(container_user, str):
         raise ConfigError(f"project {name!r}: 'containerUser' must be a string")
+    ensure_user = value.get("ensureUser")
+    if ensure_user is not None:
+        ensure_user = _as_bool(ensure_user, f"project {name!r}.ensureUser")
     image = value.get("image")
     if image is not None and not isinstance(image, str):
         raise ConfigError(f"project {name!r}: 'image' must be a string")
@@ -395,6 +402,7 @@ def _parse_project(name: str, value: Any, workspace_root: str, *, warn: Warn) ->
         path=path,
         config=config,
         container_user=container_user,
+        ensure_user=ensure_user,
         image=image,
         baseline=_parse_baseline(value),
     )

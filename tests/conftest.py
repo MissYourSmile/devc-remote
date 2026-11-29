@@ -97,6 +97,7 @@ class FakeTarget:
     build_fail: Result | None = None
     up_fail_times: int = 0
     up_failure: Result | None = None
+    up_failure_container: dict[str, Any] | None = None
     log_text: str = "container log line\n"
     calls: list[Call] = field(default_factory=list)
 
@@ -358,6 +359,10 @@ class FakeTarget:
                     "Error response from daemon: Ports are not available: "
                     "exposing port TCP 0.0.0.0:22100 -> bind: address already in use",
                 )
+                if self.up_failure_container is not None:
+                    cid = self.up_failure_container.get("id")
+                    if not any(row.get("id") == cid for row in self.containers):
+                        self.containers.append(self.up_failure_container)
                 return failure
             payload = self.devcontainer_up_result or {
                 "outcome": "success",

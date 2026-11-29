@@ -22,12 +22,27 @@ DEFAULT_CONTAINER_PORT = 2222
 DEFAULT_BIND_ADDRESS = "127.0.0.1"
 DEFAULT_PORT_RANGE: tuple[int, int] = (22000, 22999)
 DEFAULT_CONTAINER_USER = "auto"
+DEFAULT_ENSURE_USER = True
 DEFAULT_REMOTE_STATE_DIR = "~/.devc-remote"
 DEFAULT_WORKSPACE_ROOT = "~/code"
 DEFAULT_BUILDKIT = "auto"
 
 SSHD_FEATURE_ID = "ghcr.io/devcontainers/features/sshd:1"
 SSHD_FEATURE_OPTIONS: dict[str, Any] = {"gatewayPorts": "no"}
+
+#: Official feature used to create the configured remote user when the image
+#: does not already provide it. It is idempotent for existing users.
+COMMON_UTILS_FEATURE_ID = "ghcr.io/devcontainers/features/common-utils:2"
+#: Options for the injected common-utils feature: only create/configure the
+#: user, without zsh, package upgrades or passwordless sudo.
+ENSURE_USER_FEATURE_OPTIONS: dict[str, Any] = {
+    "installZsh": False,
+    "installOhMyZsh": False,
+    "configureZshAsDefaultShell": False,
+    "upgradePackages": False,
+    "sudoers": False,
+    "installSsl": False,
+}
 
 STATE_MOUNT_TARGET = "/etc/devc-remote"
 RESERVED_MOUNT_PREFIXES = ("/etc/devc-remote",)
@@ -58,6 +73,7 @@ TOP_LEVEL_KEYS = frozenset(
         "ssh",
         "docker",
         "containerUser",
+        "ensureUser",
         "remoteStateDir",
         "workspaceRoot",
         "owner",
@@ -87,6 +103,7 @@ CONTEXT_KEYS = frozenset(
         "workspaceRoot",
         "owner",
         "containerUser",
+        "ensureUser",
         "portRange",
         "remoteStateDir",
         "image",
@@ -108,6 +125,7 @@ PROJECT_KEYS = frozenset(
         "path",
         "config",
         "containerUser",
+        "ensureUser",
         "image",
         "features",
         "runArgs",
@@ -153,6 +171,7 @@ BUILTIN_DEFAULTS: dict[str, Any] = {
         "buildkit": DEFAULT_BUILDKIT,
     },
     "containerUser": DEFAULT_CONTAINER_USER,
+    "ensureUser": DEFAULT_ENSURE_USER,
     "remoteStateDir": DEFAULT_REMOTE_STATE_DIR,
     "features": {},
     "runArgs": [],
