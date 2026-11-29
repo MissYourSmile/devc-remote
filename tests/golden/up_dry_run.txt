@@ -1,0 +1,39 @@
+context              remote1
+mode                 ssh
+project              myproj
+workspace            /home/alice/code/myproj
+owner                alice
+action               create
+docker               rootless (context:rootless)
+devcontainer         /home/alice/.devcontainers/bin/devcontainer (0.60.0)
+devcontainer-config  /home/alice/code/myproj/.devcontainer/devcontainer.json
+config-hash          319bb39321d3
+ssh-port             22100
+generated-config     /home/alice/.devc-remote/tmp/alice/remote1-myproj-319bb39321d3.json
+
+command:
+ssh -o BatchMode=yes -o ConnectTimeout=10 -l alice -- dev-01 'env DOCKER_CONTEXT=rootless /home/alice/.devcontainers/bin/devcontainer up --workspace-folder /home/alice/code/myproj --override-config /home/alice/.devc-remote/tmp/alice/remote1-myproj-319bb39321d3.json --id-label devc-remote.version=1 --id-label devc-remote.owner=alice --id-label devc-remote.context=remote1 --id-label devc-remote.project=myproj --id-label devc-remote.workspace=/home/alice/code/myproj --id-label devc-remote.container-user=vscode --id-label devc-remote.config-hash=319bb39321d3 --id-label devc-remote.ssh-port=22100'
+
+config:
+{
+  "build": {
+    "context": "..",
+    "dockerfile": "Dockerfile"
+  },
+  "features": {
+    "ghcr.io/devcontainers/features/sshd:1": {
+      "gatewayPorts": "no"
+    }
+  },
+  "mounts": [
+    "source=/home/alice/.devc-remote/alice,target=/etc/devc-remote,type=bind,readonly"
+  ],
+  "name": "myproj",
+  "postCreateCommand": "make setup",
+  "postStartCommand": "mkdir -p ~/.ssh; cp /etc/devc-remote/authorized_keys ~/.ssh/authorized_keys 2>/dev/null || true; chmod 700 ~/.ssh 2>/dev/null || true; chmod 600 ~/.ssh/authorized_keys 2>/dev/null || true",
+  "remoteUser": "vscode",
+  "runArgs": [
+    "-p",
+    "127.0.0.1:22100:2222"
+  ]
+}

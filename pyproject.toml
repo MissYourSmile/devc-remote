@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "devc-remote"
+version = "0.1.0"
+description = "CLI wrapper for dev containers on SSH-accessible Docker hosts"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+  # The design asked for click>=8.6, but 8.5.1 is the newest release and it
+  # already provides bash/zsh/fish/PowerShell completion plus shell_complete.
+  "click>=8.5",
+  "json5>=0.9",
+]
+
+[project.scripts]
+devc-remote = "devc_remote.cli:main"
+
+[project.optional-dependencies]
+test = ["pytest>=7"]
+dev = ["build", "pytest", "mypy", "ruff"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

@@ -1,0 +1,28 @@
+{
+  // Top-level fields are shared by contexts unless inherit is false.
+  "version": 1,
+  "inherit": true,
+  "ssh": {
+    "containerPort": 2222,
+    "portRange": [22000, 22999],
+    "bindAddress": "127.0.0.1",
+    "forwardAgent": true
+  },
+  "containerUser": "auto",
+  "remoteStateDir": "~/.devc-remote",
+  "contexts": [
+    { "context": "local" },
+    {
+      "context": "remote1",
+      "ssh": { "host": "dev-01", "user": "alice" },
+      "docker": { "context": "rootless" },
+      "workspaceRoot": "~/code",
+      "owner": "alice",
+      "containerUser": "vscode",
+      "portRange": [22100, 22199],
+      "projects": {
+        "myproj": "~/code/myproj"
+      }
+    }
+  ]
+}

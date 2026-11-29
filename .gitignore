@@ -1,0 +1,15 @@
+# 临时文件
+.tmp_*
+
+# 本地环境与构建产物
+.venv*/
+dist/
+build/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+__pycache__/
+*.py[cod]
+
+# devc 本地生成物
+.generated/

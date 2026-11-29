@@ -1,0 +1,16 @@
+{
+  "ssh": {
+    "host": "dev-02",
+    "user": "bob"
+  },
+  "docker": {
+    "context": "rootless"
+  },
+  "workspaceRoot": "/srv/work",
+  "owner": "bob",
+  "containerUser": "node",
+  "portRange": [23100, 23199],
+  "projects": {
+    "api": "/srv/work/api"
+  }
+}
