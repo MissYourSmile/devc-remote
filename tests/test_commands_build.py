@@ -58,6 +58,10 @@ def test_build_rewrites_paths_and_invokes_cli(
     assert config["build"]["context"] == "/home/alice/code/myproj"
     assert "--init" in config["runArgs"]
     assert not any("2222" in arg for arg in config["runArgs"])
+    feature_refs = [
+        key for key in config["features"] if key.endswith(".devc-remote-features/user")
+    ]
+    assert feature_refs and feature_refs[0].startswith("../")
     assert not any(
         "authorized_keys" in path for path in fake_target.files
     )
@@ -81,6 +85,7 @@ def test_build_removes_generated_config_on_success(
     )
     assert result.exit_code == 0, result.stderr
     assert not any("tmp/alice" in path for path in fake_target.files)
+    assert not any(".devc-remote-features" in path for path in fake_target.files)
 
 
 def test_build_no_cache_flag(config_dir, fake_target, fake_runner, monkeypatch):
@@ -165,6 +170,7 @@ def test_build_failure_keeps_generated_config(
     )
     assert result.exit_code == 6
     assert any("tmp/alice" in path for path in fake_target.files)
+    assert any(".devc-remote-features/user" in path for path in fake_target.files)
     assert "generated config kept" in result.stderr
 
 

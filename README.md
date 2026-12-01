@@ -117,16 +117,59 @@ cp examples/contexts/remote2.json ~/.config/devc-remote/contexts/
 - 远程 context 必须使用 `mode: "ssh"`。
 - 不会根据 context 名字自动切换模式，避免静默改变已有配置。
 
-### 容器用户（containerUser / remoteUser）
+### 容器用户（containerUser / remoteUser / user）
 
-`containerUser`（或项目 `devcontainer.json` 的 `remoteUser`）可以是镜像里原本不存在的用户。devc-remote 会在生成配置时自动注入官方 `ghcr.io/devcontainers/features/common-utils:2` feature，在构建镜像阶段创建该用户（含 home 目录）；如果用户已存在，则只做幂等配置。
+`containerUser`（或项目 `devcontainer.json` 的 `remoteUser`）可以是镜像里原本不存在的用户。devc-remote 内置了一个简单的 `user` feature，在构建镜像阶段创建该用户（含 home 目录）；如果用户已存在，则只做幂等跳过，不会修改现有 UID/GID。
 
-- 仅当 effective remoteUser 是具体用户名、且不是 `root` / `auto` 时注入。
-- 注入选项只负责创建用户：`installZsh: false`、`installOhMyZsh: false`、`upgradePackages: false`、`sudoers: false`、`installSsl: false`，不会静默授予 sudo。
-- 如果项目 devcontainer.json 自己声明了 `common-utils` feature，devc-remote 不会覆盖你的选项。
-- 注入发生在 `up` 和 `build` 共用的 intent 阶段，因此会参与 config hash：修改 remoteUser 会自动触发重建。
+默认注入的 feature 收敛为：
 
-如果要完全关闭自动创建（例如镜像使用 common-utils 不支持的发行版，或用户由其它方式创建），把 `ensureUser` 设为 `false`（顶层、context、project 均可，project 优先）：
+```text
+user git sshd
+```
+
+- `user` 仅在 effective remoteUser 是具体普通用户名、且不是 `root` / `auto` 时注入。
+- `git` 默认注入官方 `ghcr.io/devcontainers/features/git:1`，使用发行版包（`version: os-provided`）。
+- `sshd` 始终注入。
+- `user` feature 只创建用户，不安装 zsh、不升级包、不授予 sudo。
+- 如果项目 devcontainer.json 自己声明了 `common-utils` feature，devc-remote 不会再注入内置 `user` feature。
+- 注入发生在 `up` 和 `build` 共用的 intent 阶段，因此会参与 config hash：修改用户名或 UID/GID/Group 会自动触发重建。
+
+用户创建参数放在 `user` 对象中（顶层、context、project 均可，project 字段优先）：
+
+```json
+{
+  "containerUser": "alice",
+  "user": {
+    "uid": 1234,
+    "gid": 2345,
+    "group": "developers",
+    "shell": "/bin/bash"
+  }
+}
+```
+
+也可以直接用 `user.username` 指定用户名：
+
+```json
+{
+  "user": {
+    "username": "alice",
+    "uid": 1234
+  }
+}
+```
+
+| 字段 | 默认 | 说明 |
+| --- | --- | --- |
+| `user.username` | 无 | 用户名；通常仍建议用 `containerUser` |
+| `user.uid` | `auto` | 数字 UID 或 `auto` |
+| `user.gid` | `auto` | 主组数字 GID 或 `auto` |
+| `user.group` | 用户名 | 主组名；不存在时自动创建 |
+| `user.shell` | 自动 | 有 bash 用 `/bin/bash`，否则 `/bin/sh` |
+
+显式设置数字 UID/GID 时，如果项目没有显式配置 `updateRemoteUserUID`，devc-remote 会自动设置为 `false`，避免 devcontainer CLI 启动时把 UID/GID 改回宿主机用户。
+
+关闭自动创建（例如用户由 Dockerfile 或其它方式创建），把 `ensureUser` 设为 `false`（顶层、context、project 均可，project 优先）：
 
 ```json
 {
@@ -142,7 +185,17 @@ cp examples/contexts/remote2.json ~/.config/devc-remote/contexts/
 
 关闭后该用户必须已存在于镜像中；否则 `up` 会以退出码 `2`（`REMOTE_USER_NOT_FOUND`）失败，并清理半创建的容器。
 
-也可以继续在项目 Dockerfile 里显式创建用户（此时 common-utils 的创建步骤会直接跳过）：
+`git` 也可以关闭；它同样支持顶层、context、project 级配置：
+
+```json
+{
+  "ensureGit": false
+}
+```
+
+> 内置 `user` feature 会在 `up` / `build` 前临时写入 `<workspace>/.devcontainer/.devc-remote-features/user`，成功后自动清理；失败或 `--keep-generated` 时保留便于排查。工作区必须可写。
+
+也可以继续在项目 Dockerfile 里显式创建用户（内置 `user` feature 检测到用户已存在时会跳过）：
 
 ```dockerfile
 FROM mcr.microsoft.com/devcontainers/base:ubuntu
@@ -288,7 +341,9 @@ Docker label 是唯一事实来源。目标机上只保留：
 - 不支持 `networkMode: host` / `runArgs --network=host`（与 SSH 端口发布冲突）。
 - 内置官方 sshd feature 固定监听 `2222`，`ssh.containerPort` 必须是 `2222`。
 - `up` 复用运行中的容器时不会重新上传 `authorized_keys`；更新公钥后请 `--rebuild`。
-- `containerUser` / `remoteUser` 默认由注入的 `common-utils` feature 自动创建（`ensureUser: false` 可关闭）；关闭后用户必须已存在，否则 `up` 以 `REMOTE_USER_NOT_FOUND`（退出码 2）报错。
+- `containerUser` / `remoteUser` 默认由内置 `user` feature 自动创建（`ensureUser: false` 可关闭）；关闭后用户必须已存在，否则 `up` 以 `REMOTE_USER_NOT_FOUND`（退出码 2）报错。
+- 内置 `user` feature 需要工作区可写，会在 `.devcontainer/.devc-remote-features` 下临时物化并清理；只支持能使用 `useradd/groupadd` 或 `adduser/addgroup` 的 Linux 镜像。
+- `git` feature 默认注入（`ensureGit: false` 可关闭），需要构建时可访问包源；镜像已自带 git 或使用 distroless 时可关闭。
 - `mode: "local"` 主要面向 macOS/Linux 本机 Docker；Windows 本地路径只做了基本处理，未做真实集成验证。
 - `build` 只构建镜像，不创建容器；构建产物不会自动被 `up` 使用，
   需要把项目 `image` 指向 `--image-name` 的 tag。

@@ -55,10 +55,9 @@ def test_up_dry_run_json(config_dir, fake_target, fake_runner, monkeypatch):
     assert payload["devcontainer_config"].endswith(".devcontainer/devcontainer.json")
     config = payload["config"]
     assert config["runArgs"] == ["-p", "127.0.0.1:22100:2222"]
+    assert defaults.GIT_FEATURE_ID in config["features"]
     assert "ghcr.io/devcontainers/features/sshd:1" in config["features"]
-    assert (
-        config["features"][defaults.COMMON_UTILS_FEATURE_ID]["username"] == "vscode"
-    )
+    assert config["features"][defaults.USER_FEATURE_ID]["username"] == "vscode"
     assert any(
         "target=/etc/devc-remote" in mount for mount in config["mounts"]
     )
@@ -133,6 +132,7 @@ def test_up_creates_container_writes_state_and_ssh_config(
     authorized = "/home/alice/.devc-remote/alice/authorized_keys"
     assert fake_target.files[authorized].decode().startswith("ssh-ed25519 ")
     assert not any("tmp/alice" in path for path in fake_target.files)
+    assert not any(".devc-remote-features" in path for path in fake_target.files)
     assert lock_file not in fake_target.files
 
     generated = ssh_isolation / "devc-remote" / "config"
@@ -311,6 +311,13 @@ def test_up_keep_generated(config_dir, fake_target, fake_runner, monkeypatch, ss
     assert result.exit_code == 0, result.stderr
     payload = json.loads(result.stdout)
     assert payload["generated_config"] in fake_target.files
+    feature_root = (
+        "/home/alice/code/myproj/.devcontainer/.devc-remote-features/user"
+    )
+    assert fake_target.files[f"{feature_root}/install.sh"].startswith(b"#!/bin/sh")
+    assert b'"id": "user"' in fake_target.files[
+        f"{feature_root}/devcontainer-feature.json"
+    ]
 
 
 def test_up_no_ssh_config(config_dir, fake_target, fake_runner, monkeypatch, ssh_isolation):
@@ -392,7 +399,7 @@ def test_up_missing_remote_user_is_config_error_and_cleans_partial(
     payload = json.loads(result.stdout)
     assert payload["error"]["code"] == "REMOTE_USER_NOT_FOUND"
     assert "useradd" in payload["error"]["message"]
-    assert "common-utils" in payload["error"]["message"]
+    assert "bundled 'user' feature" in payload["error"]["message"]
     assert fake_target.containers == []
     assert "docker rm -f partial123456" in " ".join(fake_runner.remote_commands)
     assert "removed partially created container" in result.stderr

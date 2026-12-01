@@ -8,13 +8,13 @@ from typing import Any
 
 import click
 
-from ..config import merge
+from ..config import defaults, merge
 from ..config.models import Runtime
 from ..errors import ConfigError, RemoteCommandError
 from ..output import render_kv
 from ..runtime import devcontainer as dc
 from ..runtime import docker as docker_mod
-from ..runtime import identity
+from ..runtime import identity, user_feature
 from .common import (
     AppContext,
     apply_local_options,
@@ -95,6 +95,12 @@ def command(
     )
     state = state_paths(context, remote, owner)
     generated = state.generated_config(context.name, resolved_project.name, digest)
+    needs_user_feature = defaults.USER_FEATURE_ID in (intent.get("features") or {})
+    build_feature_ref = (
+        user_feature.feature_ref_for_build(workspace, generated, remote.path_module)
+        if needs_user_feature
+        else None
+    )
 
     final = merge.inject_baseline(
         intent,
@@ -108,6 +114,7 @@ def command(
             ssh_port=None,
             ssh_run_args=[],
         ),
+        user_feature_ref=build_feature_ref,
     )
     base_dir = (
         remote.path_module.dirname(devcontainer_path)
@@ -120,6 +127,10 @@ def command(
     target_image = image_name or _default_image_name(
         context.name, resolved_project.name
     )
+
+    feature_state = None
+    if needs_user_feature:
+        feature_state = user_feature.materialize_user_feature(remote, workspace)
 
     remote.write_file(
         generated,
@@ -139,7 +150,18 @@ def command(
         )
     except RemoteCommandError:
         reporter.info(f"generated config kept for troubleshooting: {generated}")
+        if feature_state is not None:
+            reporter.info(
+                "bundled user feature kept for troubleshooting: "
+                f"{feature_state.directory}"
+            )
         raise
+
+    if feature_state is not None and not keep_generated:
+        try:
+            user_feature.cleanup_user_feature(remote, workspace, feature_state)
+        except RemoteCommandError as exc:
+            reporter.warn(f"could not clean up bundled user feature: {exc}")
 
     if not keep_generated:
         try:

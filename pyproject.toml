@@ -25,6 +25,9 @@ dev = ["build", "pytest", "mypy", "ruff"]
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+devc_remote = ["features/user/*"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"

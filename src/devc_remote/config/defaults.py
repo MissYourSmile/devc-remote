@@ -23,6 +23,7 @@ DEFAULT_BIND_ADDRESS = "127.0.0.1"
 DEFAULT_PORT_RANGE: tuple[int, int] = (22000, 22999)
 DEFAULT_CONTAINER_USER = "auto"
 DEFAULT_ENSURE_USER = True
+DEFAULT_ENSURE_GIT = True
 DEFAULT_REMOTE_STATE_DIR = "~/.devc-remote"
 DEFAULT_WORKSPACE_ROOT = "~/code"
 DEFAULT_BUILDKIT = "auto"
@@ -30,19 +31,20 @@ DEFAULT_BUILDKIT = "auto"
 SSHD_FEATURE_ID = "ghcr.io/devcontainers/features/sshd:1"
 SSHD_FEATURE_OPTIONS: dict[str, Any] = {"gatewayPorts": "no"}
 
-#: Official feature used to create the configured remote user when the image
-#: does not already provide it. It is idempotent for existing users.
-COMMON_UTILS_FEATURE_ID = "ghcr.io/devcontainers/features/common-utils:2"
-#: Options for the injected common-utils feature: only create/configure the
-#: user, without zsh, package upgrades or passwordless sudo.
-ENSURE_USER_FEATURE_OPTIONS: dict[str, Any] = {
-    "installZsh": False,
-    "installOhMyZsh": False,
-    "configureZshAsDefaultShell": False,
-    "upgradePackages": False,
-    "sudoers": False,
-    "installSsl": False,
-}
+GIT_FEATURE_ID = "ghcr.io/devcontainers/features/git:1"
+#: Use the distribution package instead of compiling git from source.
+GIT_FEATURE_OPTIONS: dict[str, Any] = {"version": "os-provided"}
+
+#: Bundled feature that creates the configured remote user. It is materialized
+#: under ``<workspace>/.devcontainer`` before up/build because the devcontainer
+#: CLI only accepts local feature paths below that directory.
+USER_FEATURE_ID = "./.devc-remote-features/user"
+USER_FEATURE_DIR = ".devc-remote-features"
+USER_FEATURE_NAME = "user"
+#: Bump when the bundled install.sh changes so config hashes force a rebuild.
+USER_FEATURE_VERSION = 1
+
+USER_KEYS = frozenset({"username", "uid", "gid", "group", "shell"})
 
 STATE_MOUNT_TARGET = "/etc/devc-remote"
 RESERVED_MOUNT_PREFIXES = ("/etc/devc-remote",)
@@ -74,6 +76,8 @@ TOP_LEVEL_KEYS = frozenset(
         "docker",
         "containerUser",
         "ensureUser",
+        "ensureGit",
+        "user",
         "remoteStateDir",
         "workspaceRoot",
         "owner",
@@ -104,6 +108,8 @@ CONTEXT_KEYS = frozenset(
         "owner",
         "containerUser",
         "ensureUser",
+        "ensureGit",
+        "user",
         "portRange",
         "remoteStateDir",
         "image",
@@ -126,6 +132,8 @@ PROJECT_KEYS = frozenset(
         "config",
         "containerUser",
         "ensureUser",
+        "ensureGit",
+        "user",
         "image",
         "features",
         "runArgs",
@@ -172,6 +180,8 @@ BUILTIN_DEFAULTS: dict[str, Any] = {
     },
     "containerUser": DEFAULT_CONTAINER_USER,
     "ensureUser": DEFAULT_ENSURE_USER,
+    "ensureGit": DEFAULT_ENSURE_GIT,
+    "user": {},
     "remoteStateDir": DEFAULT_REMOTE_STATE_DIR,
     "features": {},
     "runArgs": [],

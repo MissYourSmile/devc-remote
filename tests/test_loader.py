@@ -64,6 +64,84 @@ def test_project_ensure_user_is_parsed(tmp_path):
     assert context.projects["p"].ensure_user is False
 
 
+def test_ensure_git_defaults_true_and_can_be_disabled(tmp_path):
+    write_settings(
+        tmp_path,
+        {
+            "version": 1,
+            "ensureGit": False,
+            "contexts": [{"context": "a"}, {"context": "b", "ensureGit": True}],
+            "projects": {"p": {"path": "~/p", "ensureGit": False}},
+        },
+    )
+    settings = loader.load_settings(tmp_path)
+    assert loader.resolve_context(settings, "a").ensure_git is False
+    assert loader.resolve_context(settings, "b").ensure_git is True
+    assert loader.resolve_context(settings, "b").projects["p"].ensure_git is False
+
+
+def test_user_options_are_parsed_and_merged(tmp_path):
+    write_settings(
+        tmp_path,
+        {
+            "version": 1,
+            "user": {"uid": 1000, "group": "ctxgroup"},
+            "contexts": [
+                {
+                    "context": "a",
+                    "user": {"gid": "2000"},
+                    "projects": {
+                        "p": {
+                            "path": "~/p",
+                            "user": {
+                                "username": "alice",
+                                "uid": "3000",
+                                "shell": "/bin/zsh",
+                            },
+                        }
+                    },
+                }
+            ],
+        },
+    )
+    context = loader.resolve_context(loader.load_settings(tmp_path), "a")
+    assert context.user.uid == "1000"
+    assert context.user.gid == "2000"
+    assert context.user.group == "ctxgroup"
+    project = context.projects["p"]
+    assert project.user is not None
+    assert project.user.username == "alice"
+    assert project.user.uid == "3000"
+    assert project.user.shell == "/bin/zsh"
+
+
+@pytest.mark.parametrize("uid", [0, -1, "abc", True])
+def test_user_invalid_ids_are_rejected(tmp_path, uid):
+    write_settings(
+        tmp_path,
+        {
+            "version": 1,
+            "user": {"uid": uid},
+            "contexts": [{"context": "a"}],
+        },
+    )
+    with pytest.raises(ConfigError):
+        loader.resolve_context(loader.load_settings(tmp_path), "a")
+
+
+def test_user_invalid_name_is_rejected(tmp_path):
+    write_settings(
+        tmp_path,
+        {
+            "version": 1,
+            "user": {"username": "Alice"},
+            "contexts": [{"context": "a"}],
+        },
+    )
+    with pytest.raises(ConfigError):
+        loader.resolve_context(loader.load_settings(tmp_path), "a")
+
+
 def test_context_overrides_top_level(tmp_path):
     write_settings(tmp_path, base_settings())
     context = loader.resolve_context(loader.load_settings(tmp_path), "remote1")

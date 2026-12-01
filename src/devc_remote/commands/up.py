@@ -14,7 +14,7 @@ from ..errors import ConfigError, RemoteCommandError
 from ..output import render_kv
 from ..runtime import devcontainer as dc
 from ..runtime import docker as docker_mod
-from ..runtime import identity, ports
+from ..runtime import identity, ports, user_feature
 from ..runtime.ssh import build_ssh_argv, docker_env
 from .common import (
     AppContext,
@@ -126,6 +126,7 @@ def command(
     else:
         plan = ports.plan_ssh_port(context, intent, used, warn=app.warn)
 
+    up_feature_ref = user_feature.feature_ref_for_up(workspace, remote.path_module)
     final = merge.inject_baseline(
         intent,
         context,
@@ -138,6 +139,7 @@ def command(
             ssh_port=plan.host_port,
             ssh_run_args=plan.run_args,
         ),
+        user_feature_ref=up_feature_ref,
     )
     labels = identity.container_labels(
         context,
@@ -221,6 +223,9 @@ def command(
 
     keys = read_public_keys(app.runner, context, app.warn)
     remote.write_file(state.authorized_keys, keys, mode=0o644)
+    feature_state = None
+    if defaults.USER_FEATURE_ID in (intent.get("features") or {}):
+        feature_state = user_feature.materialize_user_feature(remote, workspace)
     remote.write_file(
         generated,
         (json.dumps(final, ensure_ascii=False, indent=2) + "\n").encode("utf-8"),
@@ -247,6 +252,7 @@ def command(
             buildkit=docker_info.docker.buildkit,
             no_cache=no_cache,
             allow_retry=not plan.fixed,
+            user_feature_ref=up_feature_ref,
         )
     except RemoteCommandError as exc:
         if action in {"create", "rebuild"}:
@@ -260,10 +266,10 @@ def command(
             )
             raise ConfigError(
                 f"{target} does not exist in the container image (no passwd entry). "
-                "devc-remote normally injects "
-                f"{defaults.COMMON_UTILS_FEATURE_ID} to create it; check that "
-                "'ensureUser' is not disabled and that the project does not pin "
-                "its own common-utils feature with a different 'username'. "
+                "devc-remote normally injects the bundled 'user' feature to create it; "
+                "check that 'ensureUser' is not disabled, that the project does not "
+                "declare common-utils with a different username, and that the "
+                "requested 'user' uid/gid/group do not conflict with the image. "
                 "Alternatively create the user in the project's Dockerfile "
                 "(for example: RUN useradd -m -s /bin/bash test).",
                 code="REMOTE_USER_NOT_FOUND",
@@ -272,7 +278,17 @@ def command(
         app.reporter.info(
             f"generated config kept for troubleshooting: {generated}"
         )
+        if feature_state is not None:
+            app.reporter.info(
+                f"bundled user feature kept for troubleshooting: {feature_state.directory}"
+            )
         raise
+
+    if feature_state is not None and not keep_generated:
+        try:
+            user_feature.cleanup_user_feature(remote, workspace, feature_state)
+        except RemoteCommandError as exc:
+            app.warn(f"could not clean up bundled user feature: {exc}")
 
     container_id = str(result.get("containerId") or "")
     if not container_id:
@@ -497,6 +513,7 @@ def _run_up_with_retries(
     buildkit: str,
     no_cache: bool,
     allow_retry: bool,
+    user_feature_ref: str,
 ) -> tuple[dict, ports.PortPlan]:
     attempts = 1
     candidates: list[int] = []
@@ -573,6 +590,7 @@ def _run_up_with_retries(
                     ssh_port=next_port,
                     ssh_run_args=current_plan.run_args,
                 ),
+                user_feature_ref=user_feature_ref,
             )
             remote.write_file(
                 generated,

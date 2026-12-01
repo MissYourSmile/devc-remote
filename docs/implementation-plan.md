@@ -374,12 +374,18 @@ class Runtime:
 - `remoteUser`：
   - `context.container_user` 是具体值 → 写入；
   - `auto` → 不写。
-- 保证用户存在：effective `remoteUser` 是具体普通用户名（非 `root` / `auto`）时，
-  `build_intent()` 注入 `ghcr.io/devcontainers/features/common-utils:2`
-  （`username=<remoteUser>`，关闭 zsh / 升级 / sudoers / ssl），
-  在构建阶段创建用户；项目已声明 common-utils 时不覆盖。
+- 保证用户存在：effective `remoteUser` 是具体普通小写用户名（非 `root` / `auto`）时，
+  `build_intent()` 注入包内置 `./.devc-remote-features/user` feature
+  （`username=<remoteUser>` + `user.uid/gid/group/shell`），在构建阶段创建用户；
+  项目已声明 common-utils 或内置 user feature 时不覆盖。
   `ensureUser: false`（顶层 / context / project，project 优先）可关闭。
   注入属于 intent，参与 config hash。
+- `git`：`ensureGit`（默认 `true`）为真时注入
+  `ghcr.io/devcontainers/features/git:1`，默认 `version: os-provided`；项目选项优先。
+- 内置 `user` feature 以本地路径交给 CLI；`up` 使用
+  `./.devc-remote-features/user`，`build --config` 使用相对生成配置目录的路径。
+  feature 文件在命令前写入 `<workspace>/.devcontainer`，成功后清理，失败或
+  `--keep-generated` 保留。
 - `image`：
   - 项目有 `image`/`build` → 保留；
   - 否则用 context/project `image`；
@@ -390,7 +396,7 @@ class Runtime:
 - `dockerComposeFile` 存在 → `ConfigError`（消息说明首版不支持）。
 - `runArgs` 含 `--network=host` 或 `networkMode=host` → `ConfigError`。
 - `containerPort != 2222` 且使用内置 sshd → `ConfigError`。
-- `remoteUser` / `containerUser` 不存在且 `ensureUser: false`（或 common-utils 被禁用）
+- `remoteUser` / `containerUser` 不存在且 `ensureUser: false`（或内置 user feature 被禁用）
   → 运行期 `ConfigError(REMOTE_USER_NOT_FOUND)`，并清理半创建容器。
 
 ### 6.4 hash
@@ -409,6 +415,8 @@ def config_hash(intent: dict, context: Context, project: Project) -> str:
 
 `strip_dynamic_port` 把 `runArgs` 中匹配 `-p ...:<containerPort>` 的项替换为 `<dynamic-port>`。
 
+内置 `user` feature 存在时，payload 额外包含 `userFeatureVersion`，用于在内置 `install.sh` 更新后触发重建。
+
 ### 6.5 `build` 的路径改写
 
 ```python
@@ -421,7 +429,7 @@ def rewrite_relative_paths(config: dict, config_dir: str) -> dict:
 
 ### 6.6 测试
 
-- features 去重与 sshd。
+- features 去重、`user`/`git`/`sshd` 注入与路径替换。
 - runArgs 去重、端口注入。
 - mounts target 去重、保留路径冲突。
 - postStart 顺序。

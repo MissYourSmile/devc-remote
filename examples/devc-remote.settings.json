@@ -10,6 +10,8 @@
   },
 
   "containerUser": "auto",
+  "ensureUser": true,
+  "ensureGit": true,
   "remoteStateDir": "~/.devc-remote",
 
   "contexts": [

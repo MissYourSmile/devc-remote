@@ -17,6 +17,8 @@ def test_builtin_defaults_shape():
     assert builtin["docker"] == {"context": None, "host": None, "buildkit": "auto"}
     assert builtin["containerUser"] == "auto"
     assert builtin["ensureUser"] is True
+    assert builtin["ensureGit"] is True
+    assert builtin["user"] == {}
     assert builtin["remoteStateDir"] == "~/.devc-remote"
     assert builtin["runArgs"] == []
     assert builtin["mounts"] == []
@@ -26,13 +28,12 @@ def test_builtin_defaults_shape():
 def test_baseline_constants():
     assert defaults.SSHD_FEATURE_ID == "ghcr.io/devcontainers/features/sshd:1"
     assert defaults.SSHD_FEATURE_OPTIONS == {"gatewayPorts": "no"}
-    assert (
-        defaults.COMMON_UTILS_FEATURE_ID
-        == "ghcr.io/devcontainers/features/common-utils:2"
-    )
-    assert defaults.ENSURE_USER_FEATURE_OPTIONS["sudoers"] is False
-    assert defaults.ENSURE_USER_FEATURE_OPTIONS["installZsh"] is False
-    assert "username" not in defaults.ENSURE_USER_FEATURE_OPTIONS
+    assert defaults.GIT_FEATURE_ID == "ghcr.io/devcontainers/features/git:1"
+    assert defaults.GIT_FEATURE_OPTIONS == {"version": "os-provided"}
+    assert defaults.USER_FEATURE_ID == "./.devc-remote-features/user"
+    assert defaults.USER_FEATURE_DIR == ".devc-remote-features"
+    assert defaults.USER_FEATURE_NAME == "user"
+    assert defaults.USER_FEATURE_VERSION == 1
     assert defaults.STATE_MOUNT_TARGET == "/etc/devc-remote"
     assert "/etc/devc-remote" in defaults.RESERVED_MOUNT_PREFIXES
     assert defaults.BASELINE_POST_START[0] == "mkdir -p ~/.ssh"

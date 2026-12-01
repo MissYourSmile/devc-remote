@@ -4,7 +4,7 @@ import pytest
 from helpers import make_context, make_project
 
 from devc_remote.config import defaults, merge
-from devc_remote.config.models import BaselineConfig, Runtime, SshConfig
+from devc_remote.config.models import BaselineConfig, Runtime, SshConfig, UserOptions
 from devc_remote.errors import ConfigError
 
 
@@ -160,60 +160,166 @@ def test_remote_user_priority():
     )
 
 
-def test_concrete_remote_user_injects_common_utils():
+def test_concrete_remote_user_injects_user_feature():
     context = make_context(container_user="test")
     intent = merge.build_intent(context, make_project(), {"image": "ubuntu:24.04"})
     assert intent["remoteUser"] == "test"
-    assert intent["features"][defaults.COMMON_UTILS_FEATURE_ID] == {
-        **defaults.ENSURE_USER_FEATURE_OPTIONS,
+    assert intent["features"][defaults.USER_FEATURE_ID] == {"username": "test"}
+
+
+def test_user_feature_options_include_uid_gid_group_shell():
+    context = make_context(
+        container_user="test",
+        user=UserOptions(uid="1234", gid="2345", group="devs", shell="/bin/zsh"),
+    )
+    intent = merge.build_intent(context, make_project(), {"image": "ubuntu:24.04"})
+    assert intent["features"][defaults.USER_FEATURE_ID] == {
         "username": "test",
+        "user_uid": "1234",
+        "user_gid": "2345",
+        "user_group": "devs",
+        "user_shell": "/bin/zsh",
     }
+    assert intent["updateRemoteUserUID"] is False
 
 
-def test_devcontainer_remote_user_injects_common_utils():
+def test_auto_numeric_id_does_not_disable_update_remote_user_uid():
+    context = make_context(container_user="test", user=UserOptions(uid="auto"))
+    intent = merge.build_intent(context, make_project(), {"image": "ubuntu:24.04"})
+    assert intent["features"][defaults.USER_FEATURE_ID]["user_uid"] == "auto"
+    assert "updateRemoteUserUID" not in intent
+
+
+def test_user_username_sets_remote_user():
+    context = make_context(container_user="auto", user=UserOptions(username="alice"))
+    intent = merge.build_intent(context, make_project(), {"image": "ubuntu"})
+    assert intent["remoteUser"] == "alice"
+    assert intent["features"][defaults.USER_FEATURE_ID]["username"] == "alice"
+
+
+def test_container_user_wins_over_user_username():
+    context = make_context(
+        container_user="vscode", user=UserOptions(username="alice")
+    )
+    intent = merge.build_intent(context, make_project(), {"image": "ubuntu"})
+    assert intent["remoteUser"] == "vscode"
+
+
+def test_project_user_options_override_context_per_field():
+    context = make_context(
+        container_user="auto", user=UserOptions(uid="1000", group="ctxgroup")
+    )
+    project = make_project(user=UserOptions(uid="2000"))
+    intent = merge.build_intent(
+        context, project, {"image": "ubuntu", "remoteUser": "dev"}
+    )
+    options = intent["features"][defaults.USER_FEATURE_ID]
+    assert options["username"] == "dev"
+    assert options["user_uid"] == "2000"
+    assert options["user_group"] == "ctxgroup"
+
+
+def test_devcontainer_remote_user_injects_user_feature():
     context = make_context(container_user="auto")
     intent = merge.build_intent(
         context, make_project(), {"image": "ubuntu:24.04", "remoteUser": "dev"}
     )
-    assert intent["features"][defaults.COMMON_UTILS_FEATURE_ID]["username"] == "dev"
+    assert intent["features"][defaults.USER_FEATURE_ID]["username"] == "dev"
 
 
-def test_auto_remote_user_does_not_inject_common_utils():
+def test_auto_remote_user_does_not_inject_user_feature():
     context = make_context(container_user="auto")
     intent = merge.build_intent(context, make_project(), {"image": "ubuntu"})
     assert "remoteUser" not in intent
-    assert defaults.COMMON_UTILS_FEATURE_ID not in (intent.get("features") or {})
+    assert defaults.USER_FEATURE_ID not in (intent.get("features") or {})
 
 
-@pytest.mark.parametrize("remote_user", ["root", "1000", "$USER"])
-def test_non_creatable_remote_users_do_not_inject_common_utils(remote_user):
+@pytest.mark.parametrize("remote_user", ["root", "1000", "$USER", "Alice"])
+def test_non_creatable_remote_users_do_not_inject_user_feature(remote_user):
     context = make_context(container_user=remote_user)
     intent = merge.build_intent(context, make_project(), {"image": "ubuntu"})
     assert intent["remoteUser"] == remote_user
-    assert defaults.COMMON_UTILS_FEATURE_ID not in (intent.get("features") or {})
+    assert defaults.USER_FEATURE_ID not in (intent.get("features") or {})
 
 
 def test_context_ensure_user_false_disables_injection():
     context = make_context(container_user="test", ensure_user=False)
     intent = merge.build_intent(context, make_project(), {"image": "ubuntu"})
-    assert defaults.COMMON_UTILS_FEATURE_ID not in (intent.get("features") or {})
+    assert defaults.USER_FEATURE_ID not in (intent.get("features") or {})
 
 
 def test_project_ensure_user_false_overrides_context():
     context = make_context(container_user="test", ensure_user=True)
     project = make_project(ensure_user=False)
     intent = merge.build_intent(context, project, {"image": "ubuntu"})
-    assert defaults.COMMON_UTILS_FEATURE_ID not in (intent.get("features") or {})
+    assert defaults.USER_FEATURE_ID not in (intent.get("features") or {})
 
 
 def test_explicit_common_utils_feature_is_not_overridden():
     context = make_context(container_user="test")
     devcontainer = {
         "image": "ubuntu",
-        "features": {defaults.COMMON_UTILS_FEATURE_ID: {"username": "other"}},
+        "features": {
+            "ghcr.io/devcontainers/features/common-utils:2": {"username": "other"}
+        },
     }
     intent = merge.build_intent(context, make_project(), devcontainer)
-    assert intent["features"][defaults.COMMON_UTILS_FEATURE_ID] == {"username": "other"}
+    common = "ghcr.io/devcontainers/features/common-utils:2"
+    assert intent["features"][common] == {"username": "other"}
+    assert defaults.USER_FEATURE_ID not in intent["features"]
+
+
+def test_git_feature_injected_by_default():
+    context = make_context(container_user="auto")
+    intent = merge.build_intent(context, make_project(), {"image": "ubuntu"})
+    assert intent["features"][defaults.GIT_FEATURE_ID] == defaults.GIT_FEATURE_OPTIONS
+
+
+def test_ensure_git_false_skips_git_feature():
+    context = make_context(container_user="auto", ensure_git=False)
+    intent = merge.build_intent(context, make_project(), {"image": "ubuntu"})
+    assert defaults.GIT_FEATURE_ID not in (intent.get("features") or {})
+
+
+def test_project_ensure_git_false_overrides_context():
+    context = make_context(container_user="auto", ensure_git=True)
+    project = make_project(ensure_git=False)
+    intent = merge.build_intent(context, project, {"image": "ubuntu"})
+    assert defaults.GIT_FEATURE_ID not in (intent.get("features") or {})
+
+
+def test_project_git_options_win_over_baseline():
+    context = make_context(container_user="auto")
+    intent = merge.build_intent(
+        context,
+        make_project(),
+        {
+            "image": "ubuntu",
+            "features": {defaults.GIT_FEATURE_ID: {"version": "latest"}},
+        },
+    )
+    assert intent["features"][defaults.GIT_FEATURE_ID] == {"version": "latest"}
+
+
+def test_hash_includes_user_feature_version(monkeypatch):
+    context = make_context(container_user="test")
+    project = make_project()
+    intent = merge.build_intent(context, project, {"image": "ubuntu"})
+    first = merge.config_hash(intent, context, project)
+    monkeypatch.setattr(defaults, "USER_FEATURE_VERSION", 2)
+    second = merge.config_hash(intent, context, project)
+    assert first != second
+
+
+def test_user_feature_ref_is_replaced_in_baseline():
+    context = make_context(container_user="test")
+    project = make_project()
+    intent = merge.build_intent(context, project, {"image": "ubuntu"})
+    final = merge.inject_baseline(
+        intent, context, project, runtime(), user_feature_ref="../feature/user"
+    )
+    assert final["features"]["../feature/user"] == {"username": "test"}
+    assert defaults.USER_FEATURE_ID not in final["features"]
 
 
 def test_env_context_overrides_project():

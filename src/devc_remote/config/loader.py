@@ -25,9 +25,11 @@ from .models import (
     Project,
     Settings,
     SshConfig,
+    UserOptions,
 )
 
 NAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+USER_NAME_RE = re.compile(r"^[a-z_][a-z0-9_-]*$")
 
 Warn = Callable[[str], None]
 
@@ -167,7 +169,7 @@ def _merge_layer(base: dict, overlay: dict) -> dict:
     """Merge one configuration layer into an accumulated raw dict."""
     result = copy.deepcopy(base)
     for key, value in overlay.items():
-        if key in {"ssh", "docker", "devcontainer"}:
+        if key in {"ssh", "docker", "devcontainer", "user"}:
             current = result.get(key)
             if not isinstance(current, dict):
                 current = {}
@@ -247,6 +249,10 @@ def _build_context(name: str, inherit: bool, merged: dict, *, warn: Warn) -> Con
     ensure_user = _as_bool(
         merged.get("ensureUser", defaults.DEFAULT_ENSURE_USER), "ensureUser"
     )
+    ensure_git = _as_bool(
+        merged.get("ensureGit", defaults.DEFAULT_ENSURE_GIT), "ensureGit"
+    )
+    user = _parse_user_options(merged.get("user") or {}, field="user", warn=warn)
 
     port_range = _parse_port_range_override(merged, ssh, name=name)
 
@@ -284,6 +290,8 @@ def _build_context(name: str, inherit: bool, merged: dict, *, warn: Warn) -> Con
         baseline=baseline,
         mode=mode,
         ensure_user=ensure_user,
+        ensure_git=ensure_git,
+        user=user,
     )
 
 
@@ -394,6 +402,15 @@ def _parse_project(name: str, value: Any, workspace_root: str, *, warn: Warn) ->
     ensure_user = value.get("ensureUser")
     if ensure_user is not None:
         ensure_user = _as_bool(ensure_user, f"project {name!r}.ensureUser")
+    ensure_git = value.get("ensureGit")
+    if ensure_git is not None:
+        ensure_git = _as_bool(ensure_git, f"project {name!r}.ensureGit")
+    user_raw = value.get("user")
+    user = (
+        _parse_user_options(user_raw, field=f"project {name!r}.user", warn=warn)
+        if user_raw is not None
+        else None
+    )
     image = value.get("image")
     if image is not None and not isinstance(image, str):
         raise ConfigError(f"project {name!r}: 'image' must be a string")
@@ -403,9 +420,66 @@ def _parse_project(name: str, value: Any, workspace_root: str, *, warn: Warn) ->
         config=config,
         container_user=container_user,
         ensure_user=ensure_user,
+        ensure_git=ensure_git,
+        user=user,
         image=image,
         baseline=_parse_baseline(value),
     )
+
+
+def _parse_user_options(raw: dict, *, field: str, warn: Warn) -> UserOptions:
+    if not isinstance(raw, dict):
+        raise ConfigError(f"'{field}' must be an object")
+    for key in raw:
+        if key not in defaults.USER_KEYS:
+            warn(f"unknown key in {field}: {key}")
+
+    username = raw.get("username")
+    if username == "auto":
+        username = None
+    elif username is not None and (
+        not isinstance(username, str) or not USER_NAME_RE.match(username)
+    ):
+        raise ConfigError(
+            f"{field}.username must match [a-z_][a-z0-9_-]*: {username!r}"
+        )
+
+    group = raw.get("group")
+    if group is not None and (
+        not isinstance(group, str) or not USER_NAME_RE.match(group)
+    ):
+        raise ConfigError(
+            f"{field}.group must match [a-z_][a-z0-9_-]*: {group!r}"
+        )
+
+    shell = raw.get("shell")
+    if shell is not None and (not isinstance(shell, str) or not shell):
+        raise ConfigError(f"{field}.shell must be a non-empty string")
+
+    return UserOptions(
+        username=username,
+        uid=_parse_user_id(raw.get("uid"), f"{field}.uid"),
+        gid=_parse_user_id(raw.get("gid"), f"{field}.gid"),
+        group=group,
+        shell=shell,
+    )
+
+
+def _parse_user_id(value: Any, field: str) -> str | None:
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        raise ConfigError(f"{field} must be 'auto' or a positive integer")
+    if isinstance(value, int):
+        if value <= 0:
+            raise ConfigError(f"{field} must be greater than 0")
+        return str(value)
+    if isinstance(value, str):
+        if value == "auto":
+            return value
+        if value.isdigit() and int(value) > 0:
+            return value
+    raise ConfigError(f"{field} must be 'auto' or a positive integer")
 
 
 def _parse_baseline(raw: dict) -> BaselineConfig:

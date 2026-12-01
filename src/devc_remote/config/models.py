@@ -43,6 +43,21 @@ class DockerConfig:
 
 
 @dataclass(frozen=True)
+class UserOptions:
+    """Options for the bundled ``user`` feature.
+
+    ``None`` means "not configured"; the feature metadata supplies defaults.
+    ``uid`` / ``gid`` are normalized to strings (``"auto"`` or digits).
+    """
+
+    username: str | None = None
+    uid: str | None = None
+    gid: str | None = None
+    group: str | None = None
+    shell: str | None = None
+
+
+@dataclass(frozen=True)
 class BaselineConfig:
     features: dict[str, dict] = field(default_factory=dict)
     run_args: list[str] = field(default_factory=list)
@@ -60,6 +75,8 @@ class Project:
     config: str | None = None
     container_user: str | None = None
     ensure_user: bool | None = None
+    ensure_git: bool | None = None
+    user: UserOptions | None = None
     image: str | None = None
     baseline: BaselineConfig = field(default_factory=BaselineConfig)
 
@@ -80,6 +97,8 @@ class Context:
     baseline: BaselineConfig
     mode: str = "ssh"
     ensure_user: bool = True
+    ensure_git: bool = True
+    user: UserOptions = field(default_factory=UserOptions)
 
 
 @dataclass(frozen=True)

@@ -28,8 +28,8 @@ from .models import Context, Project, Runtime
 
 _CONTROL = {"context", "config", "inherit"}
 
-#: Conservative user names ``common-utils`` can safely create with ``useradd``.
-_USER_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9._-]*$")
+#: Conservative lower-case user names ``useradd`` can create.
+_USER_NAME_RE = re.compile(r"^[a-z_][a-z0-9_-]*$")
 
 
 def ensure_user_enabled(context: Context, project: Project) -> bool:
@@ -39,14 +39,68 @@ def ensure_user_enabled(context: Context, project: Project) -> bool:
     return context.ensure_user
 
 
-def needs_user_creation(remote_user: str) -> bool:
-    """Whether ``common-utils`` must be injected to create ``remote_user``.
+def ensure_git_enabled(context: Context, project: Project) -> bool:
+    """Project-level ``ensureGit`` overrides the context/top-level value."""
+    if project.ensure_git is not None:
+        return project.ensure_git
+    return context.ensure_git
 
-    ``root`` always exists, ``auto`` is not a user name, and numeric UIDs or
-    names containing placeholders are left to the image.
+
+def needs_user_creation(remote_user: str) -> bool:
+    """Whether the bundled ``user`` feature should create ``remote_user``.
+
+    ``root`` always exists, ``auto`` is not a user name, and names that
+    ``useradd`` cannot safely create (numeric IDs, placeholders, upper-case
+    names) are left to the image.
     """
     return remote_user not in {"root", "auto"} and bool(
         _USER_NAME_RE.match(remote_user)
+    )
+
+
+def project_manages_user(features: dict) -> bool:
+    """Whether project/context features already manage user creation."""
+    for feature_id in features:
+        if feature_id == defaults.USER_FEATURE_ID or "common-utils" in feature_id:
+            return True
+    return False
+
+
+def effective_user_options(context: Context, project: Project) -> dict[str, str]:
+    """Merge context and project ``user`` options (project wins per field)."""
+    merged: dict[str, str] = {}
+    for options in (context.user, project.user):
+        if options is None:
+            continue
+        for key in defaults.USER_KEYS:
+            value = getattr(options, key)
+            if value is not None:
+                merged[key] = str(value)
+    return merged
+
+
+def user_feature_options(
+    context: Context, project: Project, username: str
+) -> dict[str, str]:
+    options = {"username": username}
+    merged = effective_user_options(context, project)
+    mapping = {
+        "uid": "user_uid",
+        "gid": "user_gid",
+        "group": "user_group",
+        "shell": "user_shell",
+    }
+    for key, feature_key in mapping.items():
+        value = merged.get(key)
+        if value:
+            options[feature_key] = value
+    return options
+
+
+def _has_explicit_numeric_id(context: Context, project: Project) -> bool:
+    merged = effective_user_options(context, project)
+    return any(
+        merged.get(key) not in (None, "auto") for key in ("uid", "gid")
     )
 
 
@@ -128,6 +182,13 @@ def build_intent(
             if not isinstance(options, dict):
                 raise ConfigError(f"feature {feature_id!r} must be an object")
             features[str(feature_id)] = {**(features.get(str(feature_id)) or {}), **options}
+
+    if ensure_git_enabled(context, project):
+        existing_git = features.get(defaults.GIT_FEATURE_ID) or {}
+        features[defaults.GIT_FEATURE_ID] = {
+            **defaults.GIT_FEATURE_OPTIONS,
+            **existing_git,
+        }
     if features:
         intent["features"] = features
 
@@ -145,12 +206,17 @@ def build_intent(
         elif env_key in intent:
             intent[env_key] = {}
 
-    # remoteUser precedence: explicit context.containerUser > project entry > devcontainer
+    # remoteUser precedence: explicit context.containerUser > project entry >
+    # user.username > devcontainer.remoteUser.
+    user_options = effective_user_options(context, project)
+    user_name = user_options.get("username")
     remote_user: str | None = None
     if context.container_user and context.container_user != "auto":
         remote_user = context.container_user
     elif project.container_user:
         remote_user = project.container_user
+    elif user_name:
+        remote_user = user_name
     elif intent.get("remoteUser"):
         remote_user = str(intent["remoteUser"])
     if remote_user:
@@ -158,24 +224,25 @@ def build_intent(
     else:
         intent.pop("remoteUser", None)
 
-    # Ensure the effective user exists in the image. The official common-utils
-    # feature creates the user (with a home directory) when it is missing and is
-    # idempotent for existing users. An explicitly configured common-utils wins.
-    # Injection happens before hashing so the hash reflects the decision.
+    # Ensure the effective user exists in the image. The bundled user feature
+    # creates the user (with a home directory) when missing and is idempotent
+    # for existing users. An explicitly configured common-utils (or the bundled
+    # feature itself) wins. Injection happens before hashing so the hash
+    # reflects the decision.
     if (
         remote_user
         and ensure_user_enabled(context, project)
         and needs_user_creation(remote_user)
+        and not project_manages_user(features)
     ):
-        current_features = intent.get("features")
-        if not isinstance(current_features, dict):
-            current_features = {}
-        if defaults.COMMON_UTILS_FEATURE_ID not in current_features:
-            current_features[defaults.COMMON_UTILS_FEATURE_ID] = {
-                **defaults.ENSURE_USER_FEATURE_OPTIONS,
-                "username": remote_user,
-            }
-            intent["features"] = current_features
+        features[defaults.USER_FEATURE_ID] = user_feature_options(
+            context, project, remote_user
+        )
+        if _has_explicit_numeric_id(context, project):
+            intent.setdefault("updateRemoteUserUID", False)
+
+    if features:
+        intent["features"] = features
 
     # image / build: project config wins, then context/project fallback image.
     has_build = bool(intent.get("build")) or bool(intent.get("dockerFile"))
@@ -258,6 +325,9 @@ def config_hash(intent: dict, context: Context, project: Project) -> str:
             "forwardAgent": context.ssh.forward_agent,
         },
     }
+    features = intent.get("features")
+    if isinstance(features, dict) and defaults.USER_FEATURE_ID in features:
+        payload["userFeatureVersion"] = defaults.USER_FEATURE_VERSION
     raw = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:12]
 
@@ -322,19 +392,34 @@ def inject_baseline(
     context: Context,
     project: Project,
     runtime: Runtime,
+    *,
+    user_feature_ref: str | None = None,
 ) -> dict:
     final = copy.deepcopy(intent)
 
-    # features: sshd is always injected, and baseline options win.
+    # features: user (when present) + git + sshd are baseline, and baseline
+    # options win. The local user feature is stored under a stable logical id in
+    # the intent (for hashing) and must be replaced by the command-specific
+    # relative path before the config reaches the devcontainer CLI.
     existing_features = final.get("features") or {}
     features: dict[str, dict] = {}
+    user_options = existing_features.get(defaults.USER_FEATURE_ID)
+    if user_options is not None:
+        features[user_feature_ref or defaults.USER_FEATURE_ID] = user_options
+    git_options = existing_features.get(defaults.GIT_FEATURE_ID)
+    if git_options is not None:
+        features[defaults.GIT_FEATURE_ID] = git_options
     sshd_options = {
         **(existing_features.get(defaults.SSHD_FEATURE_ID) or {}),
         **defaults.SSHD_FEATURE_OPTIONS,
     }
     features[defaults.SSHD_FEATURE_ID] = sshd_options
     for feature_id, options in existing_features.items():
-        if feature_id == defaults.SSHD_FEATURE_ID:
+        if feature_id in {
+            defaults.USER_FEATURE_ID,
+            defaults.GIT_FEATURE_ID,
+            defaults.SSHD_FEATURE_ID,
+        }:
             continue
         features[str(feature_id)] = options
     final["features"] = features

@@ -1,0 +1,33 @@
+{
+  "id": "user",
+  "version": "1.0.0",
+  "name": "Simple user",
+  "description": "Create a Linux user with configurable UID, GID, primary group, and shell.",
+  "options": {
+    "username": {
+      "type": "string",
+      "default": "vscode",
+      "description": "Name of the user to create."
+    },
+    "user_uid": {
+      "type": "string",
+      "default": "auto",
+      "description": "Numeric UID or 'auto'."
+    },
+    "user_gid": {
+      "type": "string",
+      "default": "auto",
+      "description": "Numeric GID for the primary group, or 'auto'."
+    },
+    "user_group": {
+      "type": "string",
+      "default": "",
+      "description": "Primary group name. Defaults to the username."
+    },
+    "user_shell": {
+      "type": "string",
+      "default": "",
+      "description": "Login shell. Defaults to /bin/bash when available, else /bin/sh."
+    }
+  }
+}

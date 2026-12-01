@@ -215,10 +215,22 @@ class FakeTarget:
         if tokens[0] == "mkdir":
             return _res(argv, 0, "")
         if tokens[0] == "rm":
+            recursive = any(
+                token in {"-r", "-R", "--recursive"}
+                or (token.startswith("-") and not token.startswith("--") and "r" in token)
+                or (token.startswith("-") and not token.startswith("--") and "R" in token)
+                for token in tokens[1:]
+            )
             for token in tokens[1:]:
                 if token.startswith("-"):
                     continue
-                self.files.pop(token, None)
+                if recursive:
+                    prefix = token.rstrip("/") + "/"
+                    for path in list(self.files):
+                        if path == token or path.startswith(prefix):
+                            self.files.pop(path, None)
+                else:
+                    self.files.pop(token, None)
             return _res(argv, 0, "")
         return _res(argv, 0, "")
 

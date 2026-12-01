@@ -430,7 +430,9 @@ BUILTIN_DEFAULTS = {
 | `ssh` | object | 全局 SSH/端口默认值 |
 | `docker` | object | 全局 Docker 接入默认值 |
 | `containerUser` | string | 默认容器内用户名，`"auto"` 表示交给 CLI |
-| `ensureUser` | bool | 是否自动注入 common-utils 创建 `remoteUser`；默认 `true` |
+| `user` | object | 内置 `user` feature 的创建参数：`username` / `uid` / `gid` / `group` / `shell` |
+| `ensureUser` | bool | 是否自动注入内置 `user` feature 创建 `remoteUser`；默认 `true` |
+| `ensureGit` | bool | 是否自动注入官方 `git` feature；默认 `true` |
 | `remoteStateDir` | string | 保存 `authorized_keys`；临时生成配置放 `tmp/`，默认 `~/.devc-remote` |
 | `features` | object | 全局追加 features |
 | `runArgs` | array | 全局追加 docker run 参数 |
@@ -453,7 +455,9 @@ BUILTIN_DEFAULTS = {
 | `workspaceRoot` | string | 代码根目录，默认 `~/code` |
 | `owner` | string | 用户隔离标识；默认 SSH 目标上的 `$USER` |
 | `containerUser` | string | 容器内用户名；`"auto"` 表示交给 CLI |
+| `user` | object | 覆盖 `user` feature 参数；project 字段优先 |
 | `ensureUser` | bool | 是否自动创建 `remoteUser`；默认继承顶层，project 级优先 |
+| `ensureGit` | bool | 是否自动注入 `git` feature；默认继承顶层，project 级优先 |
 | `portRange` | `[int, int]` | 覆盖 `ssh.portRange` |
 | `projects` | object | 项目名 → 路径或项目配置 |
 | `image` | string | 项目没有 devcontainer.json 时的默认镜像 |
@@ -688,20 +692,21 @@ def resolve_project(ctx: Context, name: str | None, path: str | None) -> Project
 
 | 字段 | 规则 |
 | --- | --- |
-| `features` | 按 feature id 合并；**基线/context 优先**；`sshd` 始终注入 |
+| `features` | 按 feature id 合并；`user`（如有）、`git`、`sshd` 为基线；`sshd` 选项始终以基线为准 |
 | `runArgs` | 追加 + 去重；端口映射最后注入 |
 | `mounts` | 追加；按 `target` 去重；`/etc/devc-remote/*` 为保留路径，冲突报错 |
 | `postStartCommand` | 基线步骤在前，项目步骤在后；最终生成**单个 shell 字符串**（devcontainer 的数组语义是 argv，不是多条命令） |
 | `containerEnv` / `remoteEnv` | context 优先于项目；同名覆盖 |
-| `remoteUser` | context 的 `containerUser` 明确指定时优先；否则用项目的；否则 `auto` |
-| 用户创建 | `remoteUser` 是具体普通用户名时注入 `common-utils`（`username=<remoteUser>`）；项目已声明则不覆盖；`ensureUser: false` 关闭 |
+| `remoteUser` | context 的 `containerUser` 明确指定时优先；否则项目 `containerUser`；否则 `user.username`；否则项目 `remoteUser`；否则 `auto` |
+| 用户创建 | `remoteUser` 是具体普通用户名时注入内置 `user` feature（`username=<remoteUser>` + `user.*` 参数）；项目已声明 common-utils / 内置 feature 则不覆盖；`ensureUser: false` 关闭 |
+| git | `ensureGit` 为真时注入 `ghcr.io/devcontainers/features/git:1`，默认 `version: os-provided`；项目声明了 git 时项目选项优先 |
 | `image` / `build` | 项目配置优先；项目没有时用 context 的 `image` |
 | `workspaceFolder` / `workspaceMount` | 项目配置优先 |
 | `dockerComposeFile` | 首版**拒绝**，返回配置错误 |
 | `networkMode` / `runArgs --network=host` | 拒绝（与端口发布冲突） |
 | 其他字段 | 原样保留 |
 
-> 执行模式由 `mode` 决定（SSH 或 local）；内置基线**始终**包含 sshd、端口发布、authorized_keys 挂载与 postStart；没有 `ssh.enabled` 开关。
+> 执行模式由 `mode` 决定（SSH 或 local）；内置基线**始终**包含 sshd、端口发布、authorized_keys 挂载与 postStart；`git` 默认注入（`ensureGit` 可关），`user` 在需要创建用户时注入。没有 `ssh.enabled` 开关。
 
 ### 8.3 JSONC 与替换
 
@@ -723,6 +728,9 @@ def resolve_project(ctx: Context, name: str | None, path: str | None) -> Project
 - `up` 使用 `--override-config <generated>`。
 - 因为 CLI 的 `configFilePath` 仍指向项目原配置，`build.dockerfile` 等相对路径不受影响。
 - `build` 没有 `--override-config`，只能用 `--config`；此时 `configFilePath` 变成生成文件路径，必须把相对路径改写为绝对路径（见 §12.5）。
+- 内置 `user` feature 需要物化到工作区：`<workspace>/.devcontainer/.devc-remote-features/user`。
+  `up` 使用 `./.devc-remote-features/user`；`build` 使用相对生成配置目录的路径（最终仍落在 `.devcontainer` 下）。
+  成功后清理，失败或 `--keep-generated` 保留。
 
 ### 8.5 无项目配置
 
@@ -742,6 +750,9 @@ def resolve_project(ctx: Context, name: str | None, path: str | None) -> Project
 2. **`<remoteStateDir>/tmp/<owner>/*.json`**
    - 临时生成的 devcontainer 配置；
    - 成功后删除，失败保留；`--keep-generated` 可保留。
+3. **`<workspace>/.devcontainer/.devc-remote-features/user/`**
+   - 内置 `user` feature 的临时物化目录；
+   - 成功后删除，失败或 `--keep-generated` 保留；工作区必须可写。
 
 **不需要**持久化：
 
@@ -798,24 +809,32 @@ devc-remote.ssh-port=<port>
 
 ### 9.3 容器内用户名
 
-- `context.containerUser` / 项目级 `containerUser`：
+- `context.containerUser` / 项目级 `containerUser` / `user.username` / 项目 `remoteUser`：
   - 具体值 → 注入生成配置的 `remoteUser`；
   - `"auto"` → 不写 `remoteUser`，由镜像/CLI 决定。
-- **用户无需预先存在于镜像**。当 effective `remoteUser` 是具体用户名（不是 `root` / `auto`，
-  且是普通用户名）时，`build_intent()` 自动注入
-  `ghcr.io/devcontainers/features/common-utils:2`：
-  `{username: <remoteUser>, installZsh: false, installOhMyZsh: false,
-  configureZshAsDefaultShell: false, upgradePackages: false, sudoers: false,
-  installSsl: false}`。该 feature 在镜像构建阶段创建用户（含 home 目录）；
-  用户已存在时是幂等的。sshd feature 的 `installsAfter` 保证 common-utils 先执行。
-- 项目 devcontainer.json 若已声明 `common-utils`，以项目配置为准，devc-remote 不再注入。
+- **用户无需预先存在于镜像**。当 effective `remoteUser` 是具体普通小写用户名（不是 `root` / `auto`）时，
+  `build_intent()` 自动注入包内置的
+  `./.devc-remote-features/user` feature，选项来自 `user` 对象：
+  `username`、`user_uid`、`user_gid`、`user_group`、`user_shell`。
+  该 feature 在镜像构建阶段创建用户（含 home 目录）；用户已存在时直接跳过，
+  不修改现有 UID/GID。
+- 内置 feature 以本地路径形式交给 devcontainer CLI：CLI 只接受位于
+  `<workspace>/.devcontainer/` 下、且以 `./` 或 `../` 开头的路径。
+  `up` 使用 `./.devc-remote-features/user`；`build --config` 使用相对生成配置目录的路径。
+  feature 文件在 `up` / `build` 前写入工作区，成功后清理；失败或 `--keep-generated` 时保留。
+- 项目 devcontainer.json 若已声明 `common-utils` 或内置 `user` feature，以项目配置为准，
+  devc-remote 不再自动注入。
 - 注入发生在 `build_intent()`（hash 之前），因此属于 intent 并参与 config hash；
-  `up` 和 `build` 都会生效。
+  `USER_FEATURE_VERSION` 也参与 hash，内置 install.sh 更新会触发重建。
 - `ensureUser`（顶层 / context / project，默认 `true`，project 优先）可关闭注入。
   关闭后用户必须已存在于镜像；不存在时 `up` 退出码 `2`（`REMOTE_USER_NOT_FOUND`），
   并清理半创建容器。
+- 显式数字 `uid` / `gid` 且项目未配置 `updateRemoteUserUID` 时，自动设置为 `false`，
+  避免 devcontainer CLI 启动时把 UID/GID 改成宿主机用户。
+- `git` feature 由 `build_intent()` 注入（`ensureGit`，默认 `true`），使用
+  `version: os-provided`；项目显式声明 git 时项目选项优先。
 - `up` 前写入 `devc-remote.container-user` label：effective remoteUser（context / project
-  `containerUser`，否则项目 devcontainer 的 `remoteUser`），都没有时写 `auto`。
+  `containerUser` / `user.username`，否则项目 devcontainer 的 `remoteUser`），都没有时写 `auto`。
   这样 `ls` / `status` / `up` 复用路径无需用 `docker exec id -un` 猜测用户（容器默认
   以镜像用户运行，猜出来的是 root 而不是 remoteUser）。
 - `up` 后以 CLI 输出的 `remoteUser` 为准，写入 SSH 配置的 `User` 与 `status` 展示。
