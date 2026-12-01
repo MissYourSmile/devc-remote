@@ -96,10 +96,14 @@ def materialize_user_feature(remote: Remote, workspace: str) -> MaterializedFeat
     try:
         _remove_tree(remote, directory)
         for name, mode in _FEATURE_FILES:
+            # Normalize line endings: Git for Windows may check these files out
+            # as CRLF, and a CRLF shebang breaks ./install.sh on the target.
             data = (
                 resources.files("devc_remote.features")
                 .joinpath("user", name)
                 .read_bytes()
+                .replace(b"\r\n", b"\n")
+                .replace(b"\r", b"\n")
             )
             remote.write_file(path_module.join(directory, name), data, mode=mode)
     except (OSError, RemoteCommandError) as exc:

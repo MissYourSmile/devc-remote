@@ -29,6 +29,13 @@ def test_bundled_feature_files_are_available():
     assert root.joinpath("install.sh").is_file()
 
 
+def test_bundled_install_script_uses_lf():
+    source = resources.files("devc_remote.features").joinpath("user", "install.sh")
+    data = source.read_bytes()
+    assert b"\r" not in data
+    assert data.startswith(b"#!/bin/sh\n")
+
+
 def test_install_script_has_valid_shell_syntax(tmp_path):
     source = resources.files("devc_remote.features").joinpath("user", "install.sh")
     script = tmp_path / "install.sh"

@@ -1,0 +1,4 @@
+# Bundled devcontainer feature scripts run on Linux and must keep LF endings,
+# even when the repository is checked out on Windows with core.autocrlf=true.
+*.sh text eol=lf
+src/devc_remote/features/** text eol=lf
